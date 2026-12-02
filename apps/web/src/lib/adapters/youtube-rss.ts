@@ -17,6 +17,11 @@ export interface TeamMatchHint {
 interface YouTubeRssChannelConfig {
   id: string;
   name: string;
+  /**
+   * Optional YouTube playlist ID to fetch instead of channel_id (e.g. UULF<id>
+   * returns the 15 latest long-form videos with all Shorts excluded).
+   */
+  playlistId?: string;
   /** Lower number = higher priority when ranking highlights (1 = highest). */
   priority: number;
   /** True if the channel exclusively publishes CS2 / Counter-Strike content. */
@@ -26,12 +31,14 @@ interface YouTubeRssChannelConfig {
 }
 
 /**
- * Verified public YouTube channels returning HTTP 200 on
- * https://www.youtube.com/feeds/videos.xml?channel_id=<ID>
+ * Verified public YouTube feeds returning HTTP 200.
+ * Dedicated highlight channels use YouTube's built-in `UULF...` long-form uploads
+ * playlist so 15-second Shorts never push full match highlights out of the 15-item RSS window.
  */
 export const YOUTUBE_CS2_CHANNELS: readonly YouTubeRssChannelConfig[] = [
   {
     id: "UC3y-TwdfrUfm7Iindvvxsjg",
+    playlistId: "UULF3y-TwdfrUfm7Iindvvxsjg",
     name: "PGL Counter-Strike Highlights",
     priority: 1,
     cs2Only: true,
@@ -46,6 +53,7 @@ export const YOUTUBE_CS2_CHANNELS: readonly YouTubeRssChannelConfig[] = [
   },
   {
     id: "UCDQZcZZwv-RhxHxJpHCdmbQ",
+    playlistId: "UULFDQZcZZwv-RhxHxJpHCdmbQ",
     name: "ESL Counter-Strike Highlights",
     priority: 3,
     cs2Only: true,
@@ -60,6 +68,7 @@ export const YOUTUBE_CS2_CHANNELS: readonly YouTubeRssChannelConfig[] = [
   },
   {
     id: "UCbWA4nLSXvfWnOS2Q4yP48A",
+    playlistId: "UULFbWA4nLSXvfWnOS2Q4yP48A",
     name: "BLAST Premier CS2 Highlights",
     priority: 5,
     cs2Only: true,
@@ -253,7 +262,9 @@ async function fetchSingleChannelRss(
   const timeoutId = setTimeout(() => controller.abort(), CHANNEL_TIMEOUT_MS);
 
   try {
-    const url = `https://www.youtube.com/feeds/videos.xml?channel_id=${encodeURIComponent(channelConfig.id)}`;
+    const url = channelConfig.playlistId
+      ? `https://www.youtube.com/feeds/videos.xml?playlist_id=${encodeURIComponent(channelConfig.playlistId)}`
+      : `https://www.youtube.com/feeds/videos.xml?channel_id=${encodeURIComponent(channelConfig.id)}`;
     const response = await fetch(url, {
       signal: controller.signal,
       headers: {
@@ -442,8 +453,12 @@ const KNOWN_TEAM_ALIASES: readonly TeamAliasEntry[] = [
     matchTokens: ["fut esports", "fut"],
   },
   {
-    lookup: ["betboom", "betboom team", "bb"],
-    matchTokens: ["betboom team", "betboom"],
+    lookup: ["betboom", "betboom team", "bb team", "bb"],
+    matchTokens: ["betboom team", "betboom", "bb team"],
+  },
+  {
+    lookup: ["100 thieves", "100t", "100-thieves"],
+    matchTokens: ["100 thieves", "100t"],
   },
   {
     lookup: ["flyquest", "fly quest", "fq"],
@@ -470,8 +485,8 @@ const KNOWN_TEAM_ALIASES: readonly TeamAliasEntry[] = [
     matchTokens: ["passion ua"],
   },
   {
-    lookup: ["parivision", "pv"],
-    matchTokens: ["parivision"],
+    lookup: ["parivision", "pvision", "pv"],
+    matchTokens: ["parivision", "pvision"],
   },
   {
     lookup: ["nemiga", "nemiga gaming"],
@@ -608,17 +623,24 @@ function titleMatchesAnyToken(
 /**
  * Smartly matches a CS2 highlight video to a specific match by comparing both teams'
  * names, core names, acronyms, and known CS2 aliases against video titles (case-insensitive).
+ * When `matchScheduledAt` is provided, prefers videos published near the match date so
+ * rematches across different tournaments select the right highlight.
  */
 export function findHighlightForMatch(
   videos: readonly YouTubeHighlightVideo[],
   teamA: TeamMatchHint | string | null | undefined,
   teamB: TeamMatchHint | string | null | undefined,
+  matchScheduledAt?: string | null,
 ): YouTubeHighlightVideo | null {
   if (videos.length === 0) return null;
 
   const tokensA = normalizeTeamTokens(teamA);
   const tokensB = normalizeTeamTokens(teamB);
   if (tokensA.length === 0 || tokensB.length === 0) return null;
+
+  const matchTimeMs = matchScheduledAt ? Date.parse(matchScheduledAt) : Number.NaN;
+  const hasMatchTime = Number.isFinite(matchTimeMs);
+  const ONE_DAY_MS = 86_400_000;
 
   let bestVideo: YouTubeHighlightVideo | null = null;
   let bestScore = -1;
@@ -629,6 +651,14 @@ export function findHighlightForMatch(
     if (!matchesA) continue;
     const matchesB = titleMatchesAnyToken(normalizedTitle, tokensB);
     if (!matchesB) continue;
+
+    const publishedMs = Date.parse(video.publishedAt) || 0;
+
+    // Never attach a highlight published more than 3 days BEFORE a match's scheduled time
+    // (avoids attaching an old tournament highlight to a newer/upcoming rematch).
+    if (hasMatchTime && publishedMs > 0 && publishedMs < matchTimeMs - 3 * ONE_DAY_MS) {
+      continue;
+    }
 
     let score = 100;
     if (video.channelId === PGL_HIGHLIGHTS_CHANNEL_ID) {
@@ -647,7 +677,15 @@ export function findHighlightForMatch(
       score += 5;
     }
 
-    const publishedMs = Date.parse(video.publishedAt) || 0;
+    if (hasMatchTime && publishedMs > 0) {
+      const diffMs = Math.abs(publishedMs - matchTimeMs);
+      if (diffMs <= 2 * ONE_DAY_MS) {
+        score += 60;
+      } else if (diffMs <= 5 * ONE_DAY_MS) {
+        score += 30;
+      }
+    }
+
     const bestPublishedMs = bestVideo
       ? Date.parse(bestVideo.publishedAt) || 0
       : 0;

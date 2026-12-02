@@ -72,7 +72,7 @@ export type MatchDetailWithHighlight = MatchWithRelations & {
 
 export type { YouTubeHighlightVideo };
 
-const HIGHLIGHTS_CACHE_KEY = "cs2:youtube:highlights:v2";
+const HIGHLIGHTS_CACHE_KEY = "cs2:youtube:highlights:v3";
 const HIGHLIGHTS_TTL_SECONDS = 1_800; // 30 minutes
 
 const TOURNAMENT_COLUMNS =
@@ -338,6 +338,7 @@ async function attachHighlightVideo(
       highlights,
       match.team_a,
       match.team_b,
+      match.scheduled_at,
     );
     return { ...match, highlightVideo };
   } catch {
