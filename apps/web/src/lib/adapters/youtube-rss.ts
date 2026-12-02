@@ -6,6 +6,10 @@ export interface YouTubeHighlightVideo {
   thumbnailUrl: string;
   videoUrl: string;
   channelId: string;
+  /** True when the video comes from the configured custom priority channel. */
+  isCustomChannel?: boolean;
+  /** Origin of this highlight record ("db" when persisted in Supabase, "rss" when live-fetched). */
+  source?: "db" | "rss";
 }
 
 export interface TeamMatchHint {
@@ -22,12 +26,14 @@ interface YouTubeRssChannelConfig {
    * returns the 15 latest long-form videos with all Shorts excluded).
    */
   playlistId?: string;
-  /** Lower number = higher priority when ranking highlights (1 = highest). */
+  /** Lower number = higher priority when ranking highlights (0 = custom #1). */
   priority: number;
   /** True if the channel exclusively publishes CS2 / Counter-Strike content. */
   cs2Only: boolean;
   /** True if the channel is a dedicated CS2 highlights channel. */
   isHighlightChannel: boolean;
+  /** True if configured via CUSTOM_YOUTUBE_HIGHLIGHT_CHANNEL_ID. */
+  isCustomChannel?: boolean;
 }
 
 /**
@@ -91,6 +97,47 @@ export const YOUTUBE_CS2_CHANNELS: readonly YouTubeRssChannelConfig[] = [
 ] as const;
 
 const PGL_HIGHLIGHTS_CHANNEL_ID = "UC3y-TwdfrUfm7Iindvvxsjg";
+
+/**
+ * Reads the optional custom priority YouTube channel ID from env.
+ * When set (e.g. `UC...`), this channel is automatically converted to `UULF...`
+ * (long-form uploads, excluding Shorts) with automatic fallback to `channel_id`.
+ */
+export function getCustomHighlightChannelId(): string | null {
+  const raw = process.env.CUSTOM_YOUTUBE_HIGHLIGHT_CHANNEL_ID?.trim();
+  return raw && raw.length > 0 ? raw : null;
+}
+
+function buildCustomChannelConfig(): YouTubeRssChannelConfig | null {
+  const channelId = getCustomHighlightChannelId();
+  if (!channelId) return null;
+
+  const playlistId =
+    channelId.startsWith("UC") && channelId.length > 2
+      ? `UULF${channelId.slice(2)}`
+      : undefined;
+
+  return {
+    id: channelId,
+    playlistId,
+    name:
+      process.env.CUSTOM_YOUTUBE_HIGHLIGHT_CHANNEL_NAME?.trim() ||
+      "Kênh Highlight Riêng",
+    priority: 0,
+    cs2Only: true,
+    isHighlightChannel: true,
+    isCustomChannel: true,
+  };
+}
+
+function getActiveYouTubeCs2Channels(): YouTubeRssChannelConfig[] {
+  const custom = buildCustomChannelConfig();
+  if (!custom) {
+    return [...YOUTUBE_CS2_CHANNELS];
+  }
+  const rest = YOUTUBE_CS2_CHANNELS.filter((c) => c.id !== custom.id);
+  return [custom, ...rest];
+}
 
 const CHANNEL_TIMEOUT_MS = 5_000;
 const RSS_REVALIDATE_SECONDS = 1_800; // 30 minutes
@@ -186,6 +233,8 @@ function parseYouTubeRssXml(
         thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
         videoUrl: `https://www.youtube.com/watch?v=${videoId}`,
         channelId: channelConfig.id,
+        isCustomChannel: Boolean(channelConfig.isCustomChannel),
+        source: "rss",
       },
       description,
       isShort: isShortLink(entryXml),
@@ -215,6 +264,15 @@ function isCs2HighlightEntry(entry: ParsedFeedEntry): boolean {
   // Filter out full-day stream VODs and unrelated banter/quiz videos
   if (FULL_STREAM_OR_OFFTOPIC_PATTERN.test(title)) {
     return false;
+  }
+
+  // Custom priority channel: accept CS2 highlight/matchup videos and long-form uploads
+  if (entry.channelConfig.isCustomChannel) {
+    return (
+      !entry.isShort ||
+      HIGHLIGHT_KEYWORD_PATTERN.test(title) ||
+      MATCHUP_VS_PATTERN.test(title)
+    );
   }
 
   // Dedicated CS2 highlight channels pass if they match highlight or matchup keywords
@@ -255,16 +313,11 @@ function normalizeDedupTitle(title: string): string {
     .trim();
 }
 
-async function fetchSingleChannelRss(
-  channelConfig: YouTubeRssChannelConfig,
-): Promise<ParsedFeedEntry[]> {
+async function fetchRssXmlWithTimeout(url: string): Promise<string | null> {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), CHANNEL_TIMEOUT_MS);
 
   try {
-    const url = channelConfig.playlistId
-      ? `https://www.youtube.com/feeds/videos.xml?playlist_id=${encodeURIComponent(channelConfig.playlistId)}`
-      : `https://www.youtube.com/feeds/videos.xml?channel_id=${encodeURIComponent(channelConfig.id)}`;
     const response = await fetch(url, {
       signal: controller.signal,
       headers: {
@@ -275,43 +328,83 @@ async function fetchSingleChannelRss(
     });
 
     if (!response.ok) {
+      return null;
+    }
+
+    return await response.text();
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+async function fetchSingleChannelRss(
+  channelConfig: YouTubeRssChannelConfig,
+): Promise<ParsedFeedEntry[]> {
+  try {
+    // Prefer UULF... long-form playlist (excludes Shorts) when available,
+    // and automatically fallback to channel_id feed if playlist_id errors or returns empty.
+    if (channelConfig.playlistId) {
+      const playlistUrl = `https://www.youtube.com/feeds/videos.xml?playlist_id=${encodeURIComponent(channelConfig.playlistId)}`;
+      const playlistXml = await fetchRssXmlWithTimeout(playlistUrl);
+      if (playlistXml) {
+        const playlistEntries = parseYouTubeRssXml(playlistXml, channelConfig);
+        if (playlistEntries.length > 0) {
+          return playlistEntries;
+        }
+      }
       console.warn(
-        `[youtube-rss] Channel ${channelConfig.name} (${channelConfig.id}) returned HTTP ${response.status}`,
+        `[youtube-rss] Playlist ${channelConfig.playlistId} unavailable for ${channelConfig.name}, falling back to channel_id ${channelConfig.id}`,
+      );
+    }
+
+    const channelUrl = `https://www.youtube.com/feeds/videos.xml?channel_id=${encodeURIComponent(channelConfig.id)}`;
+    const channelXml = await fetchRssXmlWithTimeout(channelUrl);
+    if (!channelXml) {
+      console.warn(
+        `[youtube-rss] Channel ${channelConfig.name} (${channelConfig.id}) feed unavailable`,
       );
       return [];
     }
 
-    const xml = await response.text();
-    return parseYouTubeRssXml(xml, channelConfig);
+    return parseYouTubeRssXml(channelXml, channelConfig);
   } catch (err) {
     console.warn(
       `[youtube-rss] Graceful fail for channel ${channelConfig.name} (${channelConfig.id}):`,
       err instanceof Error ? err.message : err,
     );
     return [];
-  } finally {
-    clearTimeout(timeoutId);
   }
 }
 
 /**
- * Fetches CS2 highlight/recap/best-moment videos in parallel from verified YouTube RSS feeds.
+ * Fetches CS2 highlight/recap/best-moment videos in parallel from verified YouTube RSS feeds
+ * (with optional CUSTOM_YOUTUBE_HIGHLIGHT_CHANNEL_ID promoted to priority #1).
  * Each channel is wrapped in try/catch with a strict 5s timeout so one failure never blocks others.
  */
 export async function fetchYouTubeCs2Highlights(): Promise<
   YouTubeHighlightVideo[]
 > {
+  const activeChannels = getActiveYouTubeCs2Channels();
   const results = await Promise.all(
-    YOUTUBE_CS2_CHANNELS.map((channel) => fetchSingleChannelRss(channel)),
+    activeChannels.map((channel) => fetchSingleChannelRss(channel)),
   );
 
   const filtered = results.flat().filter(isCs2HighlightEntry);
 
-  // Sort newest first; prefer higher-priority highlight channels & non-shorts on close timestamps
+  // Sort newest first; prefer custom channel, higher-priority highlight channels & non-shorts on close timestamps
   filtered.sort((a, b) => {
     const timeDiff =
       (Date.parse(b.video.publishedAt) || 0) -
       (Date.parse(a.video.publishedAt) || 0);
+    if (
+      Boolean(a.channelConfig.isCustomChannel) !==
+        Boolean(b.channelConfig.isCustomChannel) &&
+      Math.abs(timeDiff) <= 24 * 3_600_000
+    ) {
+      return a.channelConfig.isCustomChannel ? -1 : 1;
+    }
     if (Math.abs(timeDiff) > 3_600_000) {
       return timeDiff;
     }
@@ -336,11 +429,15 @@ export async function fetchYouTubeCs2Highlights(): Promise<
   for (const entry of filtered) {
     if (seenVideoIds.has(entry.video.videoId)) continue;
     const normTitle = normalizeDedupTitle(entry.video.title);
-    if (normTitle.length > 10 && seenNormalizedTitles.has(normTitle)) continue;
+    const dedupScope = entry.channelConfig.isCustomChannel
+      ? "custom"
+      : "official";
+    const titleKey = `${dedupScope}:${normTitle}`;
+    if (normTitle.length > 10 && seenNormalizedTitles.has(titleKey)) continue;
 
     seenVideoIds.add(entry.video.videoId);
     if (normTitle.length > 10) {
-      seenNormalizedTitles.add(normTitle);
+      seenNormalizedTitles.add(titleKey);
     }
     deduped.push(entry.video);
   }
@@ -620,30 +717,41 @@ function titleMatchesAnyToken(
   return false;
 }
 
+interface ScoredHighlightCandidate {
+  video: YouTubeHighlightVideo;
+  score: number;
+  publishedMs: number;
+  isCustom: boolean;
+}
+
 /**
- * Smartly matches a CS2 highlight video to a specific match by comparing both teams'
+ * Smartly matches CS2 highlight videos to a specific match by comparing both teams'
  * names, core names, acronyms, and known CS2 aliases against video titles (case-insensitive).
- * When `matchScheduledAt` is provided, prefers videos published near the match date so
- * rematches across different tournaments select the right highlight.
+ *
+ * Returns an ordered list prioritizing the custom channel (#1) while preserving the best
+ * official channel highlight (PGL/ESL/BLAST) so viewers can switch between both.
  */
-export function findHighlightForMatch(
+export function findHighlightsForMatch(
   videos: readonly YouTubeHighlightVideo[],
   teamA: TeamMatchHint | string | null | undefined,
   teamB: TeamMatchHint | string | null | undefined,
   matchScheduledAt?: string | null,
-): YouTubeHighlightVideo | null {
-  if (videos.length === 0) return null;
+): YouTubeHighlightVideo[] {
+  if (videos.length === 0) return [];
 
   const tokensA = normalizeTeamTokens(teamA);
   const tokensB = normalizeTeamTokens(teamB);
-  if (tokensA.length === 0 || tokensB.length === 0) return null;
+  if (tokensA.length === 0 || tokensB.length === 0) return [];
 
-  const matchTimeMs = matchScheduledAt ? Date.parse(matchScheduledAt) : Number.NaN;
+  const matchTimeMs = matchScheduledAt
+    ? Date.parse(matchScheduledAt)
+    : Number.NaN;
   const hasMatchTime = Number.isFinite(matchTimeMs);
   const ONE_DAY_MS = 86_400_000;
+  const customChannelId = getCustomHighlightChannelId();
 
-  let bestVideo: YouTubeHighlightVideo | null = null;
-  let bestScore = -1;
+  let bestCustom: ScoredHighlightCandidate | null = null;
+  let bestOfficial: ScoredHighlightCandidate | null = null;
 
   for (const video of videos) {
     const normalizedTitle = video.title.toLowerCase();
@@ -656,11 +764,22 @@ export function findHighlightForMatch(
 
     // Never attach a highlight published more than 3 days BEFORE a match's scheduled time
     // (avoids attaching an old tournament highlight to a newer/upcoming rematch).
-    if (hasMatchTime && publishedMs > 0 && publishedMs < matchTimeMs - 3 * ONE_DAY_MS) {
+    if (
+      hasMatchTime &&
+      publishedMs > 0 &&
+      publishedMs < matchTimeMs - 3 * ONE_DAY_MS
+    ) {
       continue;
     }
 
+    const isCustom =
+      Boolean(video.isCustomChannel) ||
+      (customChannelId !== null && video.channelId === customChannelId);
+
     let score = 100;
+    if (isCustom) {
+      score += 200;
+    }
     if (video.channelId === PGL_HIGHLIGHTS_CHANNEL_ID) {
       score += 25;
     }
@@ -686,18 +805,57 @@ export function findHighlightForMatch(
       }
     }
 
-    const bestPublishedMs = bestVideo
-      ? Date.parse(bestVideo.publishedAt) || 0
-      : 0;
+    const candidate: ScoredHighlightCandidate = {
+      video: isCustom ? { ...video, isCustomChannel: true } : video,
+      score,
+      publishedMs,
+      isCustom,
+    };
 
-    if (
-      score > bestScore ||
-      (score === bestScore && publishedMs > bestPublishedMs)
+    if (isCustom) {
+      if (
+        !bestCustom ||
+        candidate.score > bestCustom.score ||
+        (candidate.score === bestCustom.score &&
+          candidate.publishedMs > bestCustom.publishedMs)
+      ) {
+        bestCustom = candidate;
+      }
+    } else if (
+      !bestOfficial ||
+      candidate.score > bestOfficial.score ||
+      (candidate.score === bestOfficial.score &&
+        candidate.publishedMs > bestOfficial.publishedMs)
     ) {
-      bestScore = score;
-      bestVideo = video;
+      bestOfficial = candidate;
     }
   }
 
-  return bestVideo;
+  const matched: YouTubeHighlightVideo[] = [];
+  if (bestCustom) {
+    matched.push(bestCustom.video);
+  }
+  if (
+    bestOfficial &&
+    bestOfficial.video.videoId !== bestCustom?.video.videoId
+  ) {
+    matched.push(bestOfficial.video);
+  }
+
+  return matched;
+}
+
+/**
+ * Backward-compatible helper returning the single highest-priority matched highlight
+ * (custom channel #1, otherwise best official highlight).
+ */
+export function findHighlightForMatch(
+  videos: readonly YouTubeHighlightVideo[],
+  teamA: TeamMatchHint | string | null | undefined,
+  teamB: TeamMatchHint | string | null | undefined,
+  matchScheduledAt?: string | null,
+): YouTubeHighlightVideo | null {
+  return (
+    findHighlightsForMatch(videos, teamA, teamB, matchScheduledAt)[0] ?? null
+  );
 }

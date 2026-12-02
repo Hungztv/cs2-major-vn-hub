@@ -12,6 +12,11 @@ import {
   getPandaScoreFilterTiers,
   isEligibleTournamentRecord,
 } from "@/lib/adapters/pandascore";
+import {
+  fetchYouTubeCs2Highlights,
+  findHighlightsForMatch,
+  type YouTubeHighlightVideo,
+} from "@/lib/adapters/youtube-rss";
 import { verifyCronAuthorization } from "@/lib/cron-auth";
 import { CACHE_KEYS, cacheDelete } from "@/lib/redis";
 import {
@@ -20,6 +25,312 @@ import {
 } from "@/lib/supabase/admin";
 
 export const dynamic = "force-dynamic";
+
+interface HighlightSyncSummary {
+  fetched: number;
+  matched: number;
+  persisted: number;
+}
+
+interface HighlightPersistCandidate {
+  matchId: string;
+  matchSlug: string | null;
+  scheduledAtMs: number;
+  video: YouTubeHighlightVideo;
+  embedUrl: string;
+}
+
+const FIVE_HUNDRED_BROS_CHANNEL_ID = "UCH3TuDb9oyj_SKf8kS9jJXg";
+
+async function syncFinishedMatchHighlights(
+  supabase: ReturnType<typeof getSupabaseAdminClient>,
+  invalidatedMatchIds: string[],
+): Promise<HighlightSyncSummary> {
+  const summary: HighlightSyncSummary = {
+    fetched: 0,
+    matched: 0,
+    persisted: 0,
+  };
+
+  const rssVideos = await fetchYouTubeCs2Highlights();
+  summary.fetched = rssVideos.length;
+  if (rssVideos.length === 0) {
+    return summary;
+  }
+
+  const [finishedMatchesRes, teamsRes] = await Promise.all([
+    supabase
+      .from("matches")
+      .select("id,slug,team_a_id,team_b_id,scheduled_at")
+      .eq("status", "finished")
+      .order("scheduled_at", { ascending: false })
+      .limit(120),
+    supabase.from("teams").select("id,name,acronym,slug").limit(300),
+  ]);
+
+  if (finishedMatchesRes.error || teamsRes.error) {
+    throw new Error(
+      finishedMatchesRes.error?.message ??
+        teamsRes.error?.message ??
+        "Failed to query finished matches for highlights",
+    );
+  }
+
+  const finishedMatches = finishedMatchesRes.data ?? [];
+  if (finishedMatches.length === 0) {
+    return summary;
+  }
+
+  const teamById = new Map<
+    string,
+    { name: string; acronym: string; slug: string }
+  >();
+  for (const t of teamsRes.data ?? []) {
+    teamById.set(String(t.id), {
+      name: String(t.name ?? ""),
+      acronym: String(t.acronym ?? ""),
+      slug: String(t.slug ?? ""),
+    });
+  }
+
+  // Deduplicate by videoId so each YouTube highlight video attaches to the closest matching match
+  const bestCandidateByVideoId = new Map<string, HighlightPersistCandidate>();
+
+  for (const m of finishedMatches) {
+    const teamAId = typeof m.team_a_id === "string" ? m.team_a_id : null;
+    const teamBId = typeof m.team_b_id === "string" ? m.team_b_id : null;
+    if (!teamAId || !teamBId) continue;
+
+    const teamA = teamById.get(teamAId);
+    const teamB = teamById.get(teamBId);
+    if (!teamA || !teamB) continue;
+
+    const scheduledAt =
+      typeof m.scheduled_at === "string" ? m.scheduled_at : null;
+    const matchedVideos = findHighlightsForMatch(
+      rssVideos,
+      teamA,
+      teamB,
+      scheduledAt,
+    );
+    if (matchedVideos.length === 0) continue;
+
+    const matchId = String(m.id);
+    const matchSlug = typeof m.slug === "string" ? m.slug : null;
+    const scheduledAtMs = scheduledAt ? Date.parse(scheduledAt) || 0 : 0;
+
+    for (const video of matchedVideos) {
+      const embedUrl = `https://www.youtube-nocookie.com/embed/${video.videoId}`;
+      const candidate: HighlightPersistCandidate = {
+        matchId,
+        matchSlug,
+        scheduledAtMs,
+        video,
+        embedUrl,
+      };
+
+      const existing = bestCandidateByVideoId.get(video.videoId);
+      if (!existing) {
+        bestCandidateByVideoId.set(video.videoId, candidate);
+      } else {
+        const publishedMs = Date.parse(video.publishedAt) || 0;
+        const currentDiff = Math.abs(publishedMs - existing.scheduledAtMs);
+        const nextDiff = Math.abs(publishedMs - scheduledAtMs);
+        if (nextDiff < currentDiff) {
+          bestCandidateByVideoId.set(video.videoId, candidate);
+        }
+      }
+    }
+  }
+
+  const allCandidates = Array.from(bestCandidateByVideoId.values());
+  summary.matched = allCandidates.length;
+  if (allCandidates.length === 0) {
+    return summary;
+  }
+
+  // Skip highlights already persisted in match_streams by embed_url
+  const candidateEmbedUrls = allCandidates.map((c) => c.embedUrl);
+  const { data: existingStreams, error: existingErr } = await supabase
+    .from("match_streams")
+    .select("match_id,embed_url")
+    .in("embed_url", candidateEmbedUrls);
+
+  if (existingErr) {
+    throw new Error(
+      `Check existing highlight streams failed: ${existingErr.message}`,
+    );
+  }
+
+  const existingEmbedUrls = new Set<string>(
+    (existingStreams ?? [])
+      .map((row) => (typeof row.embed_url === "string" ? row.embed_url : ""))
+      .filter(Boolean),
+  );
+
+  const newCandidates = allCandidates.filter(
+    (c) => !existingEmbedUrls.has(c.embedUrl),
+  );
+  if (newCandidates.length === 0) {
+    return summary;
+  }
+
+  // Resolve existing YouTube caster rows first so we never overwrite pre-seeded casters
+  const channelIds = Array.from(
+    new Set(newCandidates.map((c) => c.video.channelId)),
+  );
+  const { data: existingCasters, error: existingCasterErr } = await supabase
+    .from("casters")
+    .select("id,channel_id")
+    .eq("platform", "youtube")
+    .in("channel_id", channelIds);
+
+  if (existingCasterErr) {
+    throw new Error(
+      `Query YouTube highlight casters failed: ${existingCasterErr.message}`,
+    );
+  }
+
+  const casterIdByChannelId = new Map<string, string>();
+  for (const row of existingCasters ?? []) {
+    if (typeof row.channel_id === "string") {
+      casterIdByChannelId.set(row.channel_id, String(row.id));
+    }
+  }
+
+  const missingCastersMap = new Map<
+    string,
+    {
+      name: string;
+      slug: string;
+      platform: string;
+      language: string;
+      channel_id: string;
+      channel_handle: string | null;
+      channel_url: string;
+      is_official: boolean;
+      is_active: boolean;
+      priority: number;
+    }
+  >();
+
+  for (const c of newCandidates) {
+    const channelId = c.video.channelId;
+    if (casterIdByChannelId.has(channelId) || missingCastersMap.has(channelId)) {
+      continue;
+    }
+
+    const isCustom = Boolean(c.video.isCustomChannel);
+    const isVietnamese =
+      isCustom || channelId === FIVE_HUNDRED_BROS_CHANNEL_ID;
+    const slugPrefix = isCustom ? "yt-custom-hl" : "yt-hl";
+
+    missingCastersMap.set(channelId, {
+      name: c.video.channelName,
+      slug: `${slugPrefix}-${channelId.toLowerCase()}`,
+      platform: "youtube",
+      language: isVietnamese ? "vi" : "en",
+      channel_id: channelId,
+      channel_handle: null,
+      channel_url: `https://www.youtube.com/channel/${channelId}`,
+      is_official: !isCustom && channelId !== FIVE_HUNDRED_BROS_CHANNEL_ID,
+      is_active: true,
+      priority: isCustom ? 1 : 20,
+    });
+  }
+
+  if (missingCastersMap.size > 0) {
+    const { data: upsertedCasters, error: upsertCasterErr } = await supabase
+      .from("casters")
+      .upsert(Array.from(missingCastersMap.values()), {
+        onConflict: "platform,channel_id",
+      })
+      .select("id,channel_id");
+
+    if (upsertCasterErr) {
+      throw new Error(
+        `Upsert highlight casters failed: ${upsertCasterErr.message}`,
+      );
+    }
+
+    for (const row of upsertedCasters ?? []) {
+      if (typeof row.channel_id === "string") {
+        casterIdByChannelId.set(row.channel_id, String(row.id));
+      }
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+  const rowsByExternalId = new Map<
+    string,
+    {
+      match_id: string;
+      caster_id: string;
+      platform: "youtube";
+      external_stream_id: string;
+      title: string;
+      stream_url: string;
+      embed_url: string;
+      is_embeddable: boolean;
+      status: "ended";
+      viewer_count: number;
+      started_at: string;
+      match_confidence: number;
+      last_checked_at: string;
+    }
+  >();
+
+  for (const c of newCandidates) {
+    const casterId = casterIdByChannelId.get(c.video.channelId);
+    if (!casterId) continue;
+
+    const externalStreamId = c.video.isCustomChannel
+      ? `hl:custom:${c.video.videoId}`
+      : `hl:${c.video.videoId}`;
+
+    if (rowsByExternalId.has(externalStreamId)) continue;
+
+    rowsByExternalId.set(externalStreamId, {
+      match_id: c.matchId,
+      caster_id: casterId,
+      platform: "youtube",
+      external_stream_id: externalStreamId,
+      title: c.video.title,
+      stream_url: c.video.videoUrl,
+      embed_url: c.embedUrl,
+      is_embeddable: true,
+      status: "ended",
+      viewer_count: 0,
+      started_at: c.video.publishedAt,
+      match_confidence: 1.0,
+      last_checked_at: nowIso,
+    });
+
+    invalidatedMatchIds.push(CACHE_KEYS.matchById(c.matchId));
+    if (c.matchSlug) {
+      invalidatedMatchIds.push(CACHE_KEYS.matchById(c.matchSlug));
+    }
+  }
+
+  const highlightStreamRows = Array.from(rowsByExternalId.values());
+  if (highlightStreamRows.length > 0) {
+    const { error: upsertHighlightErr } = await supabase
+      .from("match_streams")
+      .upsert(highlightStreamRows, {
+        onConflict: "platform,external_stream_id",
+      });
+
+    if (upsertHighlightErr) {
+      throw new Error(
+        `Upsert highlight match_streams failed: ${upsertHighlightErr.message}`,
+      );
+    }
+
+    summary.persisted = highlightStreamRows.length;
+  }
+
+  return summary;
+}
 
 async function handleSyncMatches(request: Request): Promise<NextResponse> {
   const authError = verifyCronAuthorization(request);
@@ -341,12 +652,30 @@ async function handleSyncMatches(request: Request): Promise<NextResponse> {
       }
     }
 
-    // 6. Invalidate hot Redis cache & Next.js ISR Full Route Cache
+    // 6. Sync & Persist YouTube Highlights for finished matches (graceful: never fails match sync)
+    let highlightSummary: HighlightSyncSummary = {
+      fetched: 0,
+      matched: 0,
+      persisted: 0,
+    };
+    try {
+      highlightSummary = await syncFinishedMatchHighlights(
+        supabase,
+        invalidatedMatchIds,
+      );
+    } catch (highlightErr) {
+      console.warn(
+        "[cron/sync-matches] Highlight persistence skipped:",
+        highlightErr,
+      );
+    }
+
+    // 7. Invalidate hot Redis cache & Next.js ISR Full Route Cache
     await cacheDelete(
       CACHE_KEYS.matchesAll,
       CACHE_KEYS.standings,
       CACHE_KEYS.playoffs,
-      ...invalidatedMatchIds,
+      ...Array.from(new Set(invalidatedMatchIds)),
     );
     revalidatePath("/", "layout");
     revalidatePath("/standings");
@@ -355,12 +684,14 @@ async function handleSyncMatches(request: Request): Promise<NextResponse> {
       ok: true,
       filter: bundle.filter,
       bo3Enrichment: bo3Summary,
+      highlights: highlightSummary,
       cleanedUp,
       synced: {
         tournaments: bundle.tournaments.length,
         teams: bundle.teams.length,
         matches: matchRows.length,
         streams: syncedStreamsCount,
+        highlights: highlightSummary.persisted,
       },
       syncedAt: new Date().toISOString(),
     });

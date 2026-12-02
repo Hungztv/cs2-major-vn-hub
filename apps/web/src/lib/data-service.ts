@@ -11,7 +11,8 @@ import {
 } from "@/lib/adapters/pandascore";
 import {
   fetchYouTubeCs2Highlights,
-  findHighlightForMatch,
+  findHighlightsForMatch,
+  getCustomHighlightChannelId,
   type YouTubeHighlightVideo,
 } from "@/lib/adapters/youtube-rss";
 import {
@@ -68,12 +69,30 @@ export interface PlayoffsDataset {
 
 export type MatchDetailWithHighlight = MatchWithRelations & {
   highlightVideo?: YouTubeHighlightVideo | null;
+  highlightVideos?: YouTubeHighlightVideo[];
 };
 
 export type { YouTubeHighlightVideo };
 
-const HIGHLIGHTS_CACHE_KEY = "cs2:youtube:highlights:v3";
 const HIGHLIGHTS_TTL_SECONDS = 1_800; // 30 minutes
+const HIGHLIGHT_EXTERNAL_ID_PREFIX = "hl:";
+const CUSTOM_HIGHLIGHT_EXTERNAL_ID_PREFIX = "hl:custom:";
+
+function getHighlightsCacheKey(): string {
+  const customId = getCustomHighlightChannelId();
+  return customId
+    ? `cs2:youtube:highlights:v4:${customId}`
+    : "cs2:youtube:highlights:v4";
+}
+
+function isHighlightStreamRow(
+  stream: Pick<MatchStream, "platform" | "external_stream_id">,
+): boolean {
+  return (
+    stream.platform === "youtube" &&
+    stream.external_stream_id.startsWith(HIGHLIGHT_EXTERNAL_ID_PREFIX)
+  );
+}
 
 const TOURNAMENT_COLUMNS =
   "id,slug,name,short_name,tier,location,organizer,current_stage,status,start_at,end_at,logo_url,pandascore_id,liquipedia_page,source_attribution,created_at,updated_at";
@@ -145,6 +164,7 @@ function hydrateMatches(
   const streamsByMatch = new Map<string, StreamWithCaster[]>();
 
   for (const s of streams) {
+    if (isHighlightStreamRow(s)) continue;
     const caster = casterById.get(s.caster_id);
     if (!caster) continue;
     const hydrated: StreamWithCaster = { ...s, caster };
@@ -245,6 +265,7 @@ export const getMatches = cache(async (): Promise<MatchesDataset> => {
         supabase
           .from("match_streams")
           .select(STREAM_COLUMNS)
+          .not("external_stream_id", "like", `${HIGHLIGHT_EXTERNAL_ID_PREFIX}%`)
           .order("viewer_count", { ascending: false })
           .limit(150),
       ]);
@@ -299,14 +320,15 @@ export const getMatches = cache(async (): Promise<MatchesDataset> => {
 
 const getAllCs2Highlights = cache(async (): Promise<YouTubeHighlightVideo[]> => {
   try {
-    const cached = await cacheGet<YouTubeHighlightVideo[]>(HIGHLIGHTS_CACHE_KEY);
+    const cacheKey = getHighlightsCacheKey();
+    const cached = await cacheGet<YouTubeHighlightVideo[]>(cacheKey);
     if (cached && cached.length > 0) {
       return cached;
     }
 
     const fetched = await fetchYouTubeCs2Highlights();
     if (fetched.length > 0) {
-      await cacheSet(HIGHLIGHTS_CACHE_KEY, fetched, HIGHLIGHTS_TTL_SECONDS);
+      await cacheSet(cacheKey, fetched, HIGHLIGHTS_TTL_SECONDS);
     }
     return fetched;
   } catch (err) {
@@ -326,23 +348,153 @@ export const getLatestHighlights = cache(
   },
 );
 
+function extractVideoIdFromHighlightStream(
+  stream: Pick<MatchStream, "external_stream_id" | "embed_url" | "stream_url">,
+): string | null {
+  if (stream.external_stream_id.startsWith(CUSTOM_HIGHLIGHT_EXTERNAL_ID_PREFIX)) {
+    const id = stream.external_stream_id
+      .slice(CUSTOM_HIGHLIGHT_EXTERNAL_ID_PREFIX.length)
+      .trim();
+    if (id) return id;
+  }
+  if (stream.external_stream_id.startsWith(HIGHLIGHT_EXTERNAL_ID_PREFIX)) {
+    const id = stream.external_stream_id
+      .slice(HIGHLIGHT_EXTERNAL_ID_PREFIX.length)
+      .trim();
+    if (id) return id;
+  }
+  const embedMatch = stream.embed_url.match(/\/embed\/([a-zA-Z0-9_-]{6,})/);
+  if (embedMatch?.[1]) return embedMatch[1];
+  const watchMatch = stream.stream_url.match(/[?&]v=([a-zA-Z0-9_-]{6,})/);
+  if (watchMatch?.[1]) return watchMatch[1];
+  return null;
+}
+
+const getPersistedHighlightsForMatch = cache(
+  async (matchId: string): Promise<YouTubeHighlightVideo[]> => {
+    if (!isSupabaseConfigured() || !UUID_PATTERN.test(matchId)) {
+      return [];
+    }
+
+    const supabase = getSupabasePublicClient();
+    if (!supabase) return [];
+
+    try {
+      const { data: streamRows, error } = await supabase
+        .from("match_streams")
+        .select(STREAM_COLUMNS)
+        .eq("match_id", matchId)
+        .like("external_stream_id", `${HIGHLIGHT_EXTERNAL_ID_PREFIX}%`)
+        .order("started_at", { ascending: false })
+        .limit(10);
+
+      if (error || !streamRows || streamRows.length === 0) {
+        return [];
+      }
+
+      const typedStreams = streamRows as MatchStream[];
+      const casterIds = Array.from(
+        new Set(typedStreams.map((s) => s.caster_id).filter(Boolean)),
+      );
+
+      const casterById = new Map<string, Caster>();
+      if (casterIds.length > 0) {
+        const { data: casterRows } = await supabase
+          .from("casters")
+          .select(CASTER_COLUMNS)
+          .in("id", casterIds);
+
+        for (const c of (casterRows ?? []) as Caster[]) {
+          casterById.set(c.id, c);
+        }
+      }
+
+      const customChannelId = getCustomHighlightChannelId();
+      const seenVideoIds = new Set<string>();
+      const persisted: YouTubeHighlightVideo[] = [];
+
+      for (const stream of typedStreams) {
+        const videoId = extractVideoIdFromHighlightStream(stream);
+        if (!videoId || seenVideoIds.has(videoId)) continue;
+
+        const caster = casterById.get(stream.caster_id);
+        const channelId = caster?.channel_id ?? "";
+        const isCustomChannel =
+          stream.external_stream_id.startsWith(
+            CUSTOM_HIGHLIGHT_EXTERNAL_ID_PREFIX,
+          ) ||
+          (customChannelId !== null && channelId === customChannelId);
+
+        seenVideoIds.add(videoId);
+        persisted.push({
+          videoId,
+          title: stream.title,
+          channelName:
+            caster?.name ??
+            (isCustomChannel ? "Kênh Highlight Riêng" : "YouTube Highlight"),
+          publishedAt: stream.started_at ?? stream.created_at,
+          thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+          videoUrl:
+            stream.stream_url || `https://www.youtube.com/watch?v=${videoId}`,
+          channelId,
+          isCustomChannel,
+          source: "db",
+        });
+      }
+
+      persisted.sort((a, b) => {
+        if (Boolean(a.isCustomChannel) !== Boolean(b.isCustomChannel)) {
+          return a.isCustomChannel ? -1 : 1;
+        }
+        return (
+          (Date.parse(b.publishedAt) || 0) - (Date.parse(a.publishedAt) || 0)
+        );
+      });
+
+      return persisted;
+    } catch (err) {
+      console.warn(
+        `[data-service] Failed to read persisted highlights for match ${matchId}:`,
+        err,
+      );
+      return [];
+    }
+  },
+);
+
 async function attachHighlightVideo(
   match: MatchWithRelations,
 ): Promise<MatchDetailWithHighlight> {
-  if (!match.team_a || !match.team_b) {
-    return { ...match, highlightVideo: null };
+  // 1. Prioritize permanently stored highlights from Supabase match_streams
+  const persistedHighlights = await getPersistedHighlightsForMatch(match.id);
+  if (persistedHighlights.length > 0) {
+    return {
+      ...match,
+      highlightVideo: persistedHighlights[0] ?? null,
+      highlightVideos: persistedHighlights,
+    };
   }
+
+  // 2. Fallback to live YouTube RSS matching only when DB has no persisted highlight yet
+  if (!match.team_a || !match.team_b) {
+    return { ...match, highlightVideo: null, highlightVideos: [] };
+  }
+
   try {
     const highlights = await getAllCs2Highlights();
-    const highlightVideo = findHighlightForMatch(
+    const matchedHighlights = findHighlightsForMatch(
       highlights,
       match.team_a,
       match.team_b,
       match.scheduled_at,
     );
-    return { ...match, highlightVideo };
+    return {
+      ...match,
+      highlightVideo: matchedHighlights[0] ?? null,
+      highlightVideos: matchedHighlights,
+    };
   } catch {
-    return { ...match, highlightVideo: null };
+    return { ...match, highlightVideo: null, highlightVideos: [] };
   }
 }
 

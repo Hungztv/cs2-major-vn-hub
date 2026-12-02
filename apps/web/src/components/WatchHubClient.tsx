@@ -32,6 +32,7 @@ import type { MatchWithRelations, StreamWithCaster } from "@/types/database";
 interface WatchHubClientProps {
   match: MatchWithRelations & {
     highlightVideo?: YouTubeHighlightVideo | null;
+    highlightVideos?: YouTubeHighlightVideo[];
   };
 }
 
@@ -93,16 +94,44 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
 
   const isLive = match.status === "live";
   const isFinished = match.status === "finished";
-  const highlightVideo = match.highlightVideo ?? null;
+
+  const highlightVideos = useMemo<YouTubeHighlightVideo[]>(() => {
+    const rawList =
+      match.highlightVideos && match.highlightVideos.length > 0
+        ? match.highlightVideos
+        : match.highlightVideo
+          ? [match.highlightVideo]
+          : [];
+
+    const deduped: YouTubeHighlightVideo[] = [];
+    const seen = new Set<string>();
+    for (const video of rawList) {
+      if (seen.has(video.videoId)) continue;
+      seen.add(video.videoId);
+      deduped.push(video);
+    }
+
+    return deduped.sort((a, b) => {
+      if (Boolean(a.isCustomChannel) !== Boolean(b.isCustomChannel)) {
+        return a.isCustomChannel ? -1 : 1;
+      }
+      return (
+        (Date.parse(b.publishedAt) || 0) - (Date.parse(a.publishedAt) || 0)
+      );
+    });
+  }, [match.highlightVideos, match.highlightVideo]);
 
   const [selectedStreamId, setSelectedStreamId] = useState<string>(
     () => match.streams[0]?.id ?? "",
+  );
+  const [selectedHighlightId, setSelectedHighlightId] = useState<string>(
+    () => highlightVideos[0]?.videoId ?? "",
   );
   const [fallbackIds, setFallbackIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
   const [playerMode, setPlayerMode] = useState<"live" | "highlight">(() =>
-    match.status === "finished" && Boolean(match.highlightVideo)
+    match.status === "finished" && highlightVideos.length > 0
       ? "highlight"
       : "live",
   );
@@ -110,12 +139,31 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
   const [isHighlightTitleRevealed, setIsHighlightTitleRevealed] =
     useState(false);
 
+  const activeHighlight = useMemo(
+    () =>
+      highlightVideos.find((v) => v.videoId === selectedHighlightId) ??
+      highlightVideos[0] ??
+      null,
+    [highlightVideos, selectedHighlightId],
+  );
+
   const isViewingHighlight =
-    playerMode === "highlight" && highlightVideo !== null;
+    playerMode === "highlight" && activeHighlight !== null;
   const shouldMaskHighlightPlayer =
     isSpoilerFree && !isHighlightPlayUnlocked;
   const shouldMaskHighlightTitle =
     isSpoilerFree && !isHighlightTitleRevealed;
+
+  const handleSelectHighlight = (videoId: string) => {
+    setPlayerMode("highlight");
+    if (videoId !== activeHighlight?.videoId) {
+      setSelectedHighlightId(videoId);
+      setIsHighlightTitleRevealed(false);
+      if (isSpoilerFree) {
+        setIsHighlightPlayUnlocked(false);
+      }
+    }
+  };
 
   const youtubeHighlightSearchUrl = useMemo(() => {
     const teamAName = match.team_a?.name ?? match.team_a?.acronym ?? "";
@@ -219,7 +267,7 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
         {/* Left Column: Video Player + Action Bar */}
         <div className="space-y-3">
           {/* Live vs Highlight Mode Switcher (when a matching highlight exists) */}
-          {highlightVideo ? (
+          {activeHighlight ? (
             <div
               role="tablist"
               aria-label="Chế độ phát trận đấu"
@@ -261,7 +309,9 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
                 <Film className="h-4 w-4" aria-hidden="true" />
                 <span>Highlight trận đấu</span>
                 <span className="rounded bg-cs2-t/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-cs2-t uppercase">
-                  YT
+                  {highlightVideos.length > 1
+                    ? `${highlightVideos.length} YT`
+                    : "YT"}
                 </span>
               </button>
             </div>
@@ -270,7 +320,7 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
           {/* Sticky 16:9 Player on Mobile */}
           <div className="sticky top-14 z-20 -mx-4 overflow-hidden border-y border-border-subtle bg-black sm:mx-0 sm:rounded-xl sm:border lg:static">
             <div className="relative aspect-video w-full bg-bg-primary">
-              {isViewingHighlight && highlightVideo ? (
+              {isViewingHighlight && activeHighlight ? (
                 shouldMaskHighlightPlayer ? (
                   <button
                     type="button"
@@ -279,7 +329,7 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
                   >
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
-                      src={highlightVideo.thumbnailUrl}
+                      src={activeHighlight.thumbnailUrl}
                       alt="Video Highlight đã làm mờ chống spoiler"
                       className="absolute inset-0 h-full w-full scale-110 object-cover blur-xl brightness-40 transition-transform duration-300 group-hover:scale-105"
                     />
@@ -293,19 +343,19 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
                         </p>
                         <p className="text-xs text-white/75">
                           Chế độ Chống Spoiler đang che tiêu đề &amp; ảnh bìa gốc
-                          từ {highlightVideo.channelName} để tránh lộ kết quả.
+                          từ {activeHighlight.channelName} để tránh lộ kết quả.
                         </p>
                       </div>
                     </div>
                   </button>
                 ) : (
                   <iframe
-                    key={`highlight-${highlightVideo.videoId}`}
-                    src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(highlightVideo.videoId)}?rel=0&modestbranding=1${isHighlightPlayUnlocked ? "&autoplay=1" : ""}`}
+                    key={`highlight-${activeHighlight.videoId}`}
+                    src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(activeHighlight.videoId)}?rel=0&modestbranding=1${isHighlightPlayUnlocked ? "&autoplay=1" : ""}`}
                     title={
                       shouldMaskHighlightTitle
                         ? "Video Highlight CS2"
-                        : highlightVideo.title
+                        : activeHighlight.title
                     }
                     className="h-full w-full border-0"
                     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
@@ -381,7 +431,7 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
           </div>
 
           {/* Stream or Highlight Info & Open Original Platform Bar */}
-          {isViewingHighlight && highlightVideo ? (
+          {isViewingHighlight && activeHighlight ? (
             <div className="flex flex-col gap-3 rounded-xl border border-border-subtle bg-bg-surface p-4 sm:flex-row sm:items-center sm:justify-between">
               <div className="min-w-0 space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
@@ -389,11 +439,16 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
                     <Film className="h-3 w-3" aria-hidden="true" />
                     HIGHLIGHT
                   </span>
+                  {activeHighlight.isCustomChannel ? (
+                    <span className="rounded bg-cs2-ct/15 px-2 py-0.5 text-[11px] font-bold text-cs2-ct">
+                      Kênh riêng
+                    </span>
+                  ) : null}
                   <span className="text-xs font-semibold text-text-primary">
-                    {highlightVideo.channelName}
+                    {activeHighlight.channelName}
                   </span>
                   <span className="font-mono text-xs text-text-muted tabular-nums">
-                    {formatVnFullDateTime(highlightVideo.publishedAt)}
+                    {formatVnFullDateTime(activeHighlight.publishedAt)}
                   </span>
                 </div>
 
@@ -417,7 +472,7 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
                   </div>
                 ) : (
                   <p className="truncate text-xs text-text-secondary sm:text-sm">
-                    {highlightVideo.title}
+                    {activeHighlight.title}
                   </p>
                 )}
               </div>
@@ -435,7 +490,7 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
                 ) : null}
 
                 <a
-                  href={highlightVideo.videoUrl}
+                  href={activeHighlight.videoUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex min-h-[44px] items-center gap-2 rounded-md border border-cs2-t/60 bg-cs2-t/15 px-3.5 text-xs font-bold text-cs2-t transition-colors hover:bg-cs2-t hover:text-cs2-t-fg sm:min-h-[40px]"
@@ -531,13 +586,13 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
               <span>Chuyển luồng 1 chạm</span>
             </h2>
             <span className="font-mono text-xs text-text-muted tabular-nums">
-              {match.streams.length} kênh
+              {match.streams.length + highlightVideos.length} luồng
             </span>
           </div>
 
-          {/* Finished Match Priority: Highlight First (or Quick YouTube Search Fallback) */}
+          {/* Finished Match Priority: Highlight First (supports switching between Custom & Official) */}
           {isFinished ? (
-            highlightVideo ? (
+            highlightVideos.length > 0 ? (
               <div className="space-y-2 border-b border-border-subtle pb-3">
                 <div className="flex items-center justify-between gap-2">
                   <p className="flex items-center gap-1.5 text-xs font-bold text-cs2-t">
@@ -545,51 +600,29 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
                     <span>Highlight trận đấu (YouTube)</span>
                   </p>
                   <span className="rounded bg-cs2-t/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-cs2-t">
-                    Ưu tiên
+                    {highlightVideos.length > 1
+                      ? `${highlightVideos.length} nguồn`
+                      : "Ưu tiên"}
                   </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setPlayerMode("highlight")}
-                  className={`group flex w-full cursor-pointer items-center gap-3 rounded-lg border p-2 text-left transition-colors ${
-                    isViewingHighlight
-                      ? "border-cs2-t bg-bg-elevated text-text-primary ring-1 ring-cs2-t/30"
-                      : "border-border-subtle bg-bg-primary/60 text-text-secondary hover:border-cs2-t/60 hover:text-text-primary"
-                  }`}
-                >
-                  <div className="relative h-14 w-24 shrink-0 overflow-hidden rounded bg-black">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={highlightVideo.thumbnailUrl}
-                      alt={
-                        isSpoilerFree
-                          ? "Thumbnail highlight đã làm mờ"
-                          : highlightVideo.title
+                <div className="space-y-2">
+                  {highlightVideos.map((video) => (
+                    <HighlightOptionButton
+                      key={video.videoId}
+                      video={video}
+                      isSelected={
+                        isViewingHighlight &&
+                        activeHighlight?.videoId === video.videoId
                       }
-                      loading="lazy"
-                      className={`h-full w-full object-cover ${
-                        isSpoilerFree ? "scale-110 blur-md brightness-50" : ""
-                      }`}
+                      isSpoilerFree={isSpoilerFree}
+                      showSourceBadge={
+                        Boolean(video.isCustomChannel) ||
+                        highlightVideos.length > 1
+                      }
+                      onSelect={() => handleSelectHighlight(video.videoId)}
                     />
-                    <span className="absolute inset-0 flex items-center justify-center bg-black/35 text-white">
-                      {isSpoilerFree ? (
-                        <EyeOff className="h-4 w-4" aria-hidden="true" />
-                      ) : (
-                        <Play className="h-4 w-4 fill-current" aria-hidden="true" />
-                      )}
-                    </span>
-                  </div>
-                  <div className="min-w-0 flex-1 space-y-0.5">
-                    <p className="line-clamp-2 text-xs font-bold text-text-primary">
-                      {isSpoilerFree
-                        ? "Video Highlight — Bấm để xem (đã ẩn tiêu đề)"
-                        : highlightVideo.title}
-                    </p>
-                    <p className="truncate font-mono text-[11px] text-text-muted">
-                      {highlightVideo.channelName}
-                    </p>
-                  </div>
-                </button>
+                  ))}
+                </div>
               </div>
             ) : (
               <div className="space-y-2 border-b border-border-subtle pb-3">
@@ -687,55 +720,31 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
             )}
           </div>
 
-          {/* Group 3: Matched Highlight Video (for non-finished matches) */}
-          {!isFinished && highlightVideo ? (
+          {/* Group 3: Matched Highlight Videos (for non-finished matches) */}
+          {!isFinished && highlightVideos.length > 0 ? (
             <div className="space-y-2 border-t border-border-subtle pt-3">
               <p className="flex items-center gap-1.5 text-xs font-semibold text-cs2-t">
                 <span aria-hidden="true">🎬</span>
                 <span>Highlight trận đấu (YouTube)</span>
               </p>
-              <button
-                type="button"
-                onClick={() => setPlayerMode("highlight")}
-                className={`group flex w-full cursor-pointer items-center gap-3 rounded-lg border p-2 text-left transition-colors ${
-                  isViewingHighlight
-                    ? "border-cs2-t bg-bg-elevated text-text-primary"
-                    : "border-border-subtle bg-bg-primary/60 text-text-secondary hover:border-border-strong hover:text-text-primary"
-                }`}
-              >
-                <div className="relative h-14 w-24 shrink-0 overflow-hidden rounded bg-black">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={highlightVideo.thumbnailUrl}
-                    alt={
-                      isSpoilerFree
-                        ? "Thumbnail highlight đã làm mờ"
-                        : highlightVideo.title
+              <div className="space-y-2">
+                {highlightVideos.map((video) => (
+                  <HighlightOptionButton
+                    key={video.videoId}
+                    video={video}
+                    isSelected={
+                      isViewingHighlight &&
+                      activeHighlight?.videoId === video.videoId
                     }
-                    loading="lazy"
-                    className={`h-full w-full object-cover ${
-                      isSpoilerFree ? "scale-110 blur-md brightness-50" : ""
-                    }`}
+                    isSpoilerFree={isSpoilerFree}
+                    showSourceBadge={
+                      Boolean(video.isCustomChannel) ||
+                      highlightVideos.length > 1
+                    }
+                    onSelect={() => handleSelectHighlight(video.videoId)}
                   />
-                  <span className="absolute inset-0 flex items-center justify-center bg-black/35 text-white">
-                    {isSpoilerFree ? (
-                      <EyeOff className="h-4 w-4" aria-hidden="true" />
-                    ) : (
-                      <Play className="h-4 w-4 fill-current" aria-hidden="true" />
-                    )}
-                  </span>
-                </div>
-                <div className="min-w-0 flex-1 space-y-0.5">
-                  <p className="line-clamp-2 text-xs font-bold text-text-primary">
-                    {isSpoilerFree
-                      ? "Video Highlight — Bấm để xem (đã ẩn tiêu đề)"
-                      : highlightVideo.title}
-                  </p>
-                  <p className="truncate font-mono text-[11px] text-text-muted">
-                    {highlightVideo.channelName}
-                  </p>
-                </div>
-              </button>
+                ))}
+              </div>
             </div>
           ) : null}
         </aside>
@@ -969,6 +978,79 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
         ) : null}
       </section>
     </div>
+  );
+}
+
+interface HighlightOptionButtonProps {
+  video: YouTubeHighlightVideo;
+  isSelected: boolean;
+  isSpoilerFree: boolean;
+  showSourceBadge: boolean;
+  onSelect: () => void;
+}
+
+function HighlightOptionButton({
+  video,
+  isSelected,
+  isSpoilerFree,
+  showSourceBadge,
+  onSelect,
+}: HighlightOptionButtonProps) {
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      className={`group flex w-full cursor-pointer items-center gap-3 rounded-lg border p-2 text-left transition-colors ${
+        isSelected
+          ? "border-cs2-t bg-bg-elevated text-text-primary ring-1 ring-cs2-t/30"
+          : "border-border-subtle bg-bg-primary/60 text-text-secondary hover:border-cs2-t/60 hover:text-text-primary"
+      }`}
+    >
+      <div className="relative h-14 w-24 shrink-0 overflow-hidden rounded bg-black">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={video.thumbnailUrl}
+          alt={
+            isSpoilerFree ? "Thumbnail highlight đã làm mờ" : video.title
+          }
+          loading="lazy"
+          className={`h-full w-full object-cover ${
+            isSpoilerFree ? "scale-110 blur-md brightness-50" : ""
+          }`}
+        />
+        <span className="absolute inset-0 flex items-center justify-center bg-black/35 text-white">
+          {isSpoilerFree ? (
+            <EyeOff className="h-4 w-4" aria-hidden="true" />
+          ) : (
+            <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+          )}
+        </span>
+      </div>
+
+      <div className="min-w-0 flex-1 space-y-1">
+        <p className="line-clamp-2 text-xs font-bold text-text-primary">
+          {isSpoilerFree
+            ? "Video Highlight — Bấm để xem (đã ẩn tiêu đề)"
+            : video.title}
+        </p>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {showSourceBadge ? (
+            <span
+              className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                video.isCustomChannel
+                  ? "bg-cs2-ct/15 text-cs2-ct"
+                  : "bg-bg-elevated text-text-secondary"
+              }`}
+            >
+              {video.isCustomChannel ? "Kênh riêng" : "Chính thức"}
+            </span>
+          ) : null}
+          <span className="truncate font-mono text-[11px] text-text-muted">
+            {video.channelName}
+          </span>
+        </div>
+      </div>
+    </button>
   );
 }
 
