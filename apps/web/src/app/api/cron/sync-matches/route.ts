@@ -1,5 +1,8 @@
 import { NextResponse } from "next/server";
-import { fetchAndNormalizePandaScoreMatches } from "@/lib/adapters/pandascore";
+import {
+  fetchAndNormalizePandaScoreMatches,
+  getPandaScoreApiToken,
+} from "@/lib/adapters/pandascore";
 import { verifyCronAuthorization } from "@/lib/cron-auth";
 import { CACHE_KEYS, cacheDelete } from "@/lib/redis";
 import {
@@ -13,10 +16,14 @@ async function handleSyncMatches(request: Request): Promise<NextResponse> {
   const authError = verifyCronAuthorization(request);
   if (authError) return authError;
 
-  const pandaScoreToken = process.env.PANDASCORE_API_TOKEN?.trim();
+  const pandaScoreToken = getPandaScoreApiToken();
   if (!pandaScoreToken) {
     return NextResponse.json(
-      { ok: false, error: "PANDASCORE_API_TOKEN is not configured." },
+      {
+        ok: false,
+        error:
+          "PANDASCORE_API_TOKEN (or PANDASCORE_API_KEY) is not configured.",
+      },
       { status: 500 },
     );
   }
@@ -241,6 +248,7 @@ async function handleSyncMatches(request: Request): Promise<NextResponse> {
 
     return NextResponse.json({
       ok: true,
+      filter: bundle.filter,
       synced: {
         tournaments: bundle.tournaments.length,
         teams: bundle.teams.length,

@@ -12,6 +12,29 @@ import type {
 
 const PANDASCORE_API_BASE = "https://api.pandascore.co";
 
+const DEFAULT_FILTER_TIERS = "s,a";
+const MAJOR_TOURNAMENT_KEYWORDS = [
+  "major",
+  "pgl",
+  "esl",
+  "iem",
+  "blast",
+  "fissure",
+  "betboom",
+] as const;
+
+export function getPandaScoreApiToken(): string | undefined {
+  const token =
+    process.env.PANDASCORE_API_TOKEN?.trim() ||
+    process.env.PANDASCORE_API_KEY?.trim();
+  return token && token.length > 0 ? token : undefined;
+}
+
+export function getPandaScoreFilterTiers(): string {
+  const raw = process.env.PANDASCORE_FILTER_TIERS?.trim().toLowerCase();
+  return raw && raw.length > 0 ? raw : DEFAULT_FILTER_TIERS;
+}
+
 interface PandaScoreTeam {
   id: number;
   slug: string;
@@ -83,6 +106,10 @@ interface PandaScoreMatch {
   league?: {
     name?: string | null;
     image_url?: string | null;
+  } | null;
+  serie?: {
+    full_name?: string | null;
+    name?: string | null;
   } | null;
 }
 
@@ -156,6 +183,52 @@ export interface PandaScoreSyncBundle {
   teams: NormalizedTeamUpsert[];
   matches: NormalizedMatchRecord[];
   streams: NormalizedOfficialStream[];
+  filter?: {
+    tiers: string;
+    totalFetched: number;
+    matchedFilter: number;
+  };
+}
+
+function isEligibleTournamentMatch(
+  match: PandaScoreMatch,
+  filterTiers: string,
+): boolean {
+  if (!match.tournament) return false;
+  if (filterTiers === "all") return true;
+
+  const allowedTiers = new Set(
+    filterTiers
+      .split(",")
+      .map((tier) => tier.trim().toLowerCase())
+      .filter(Boolean),
+  );
+  if (allowedTiers.size === 0) {
+    allowedTiers.add("s");
+    allowedTiers.add("a");
+  }
+
+  const tier = match.tournament.tier?.trim().toLowerCase();
+  if (tier && allowedTiers.has(tier)) {
+    return true;
+  }
+
+  const tournamentLabels = [
+    match.league?.name,
+    match.tournament.league?.name,
+    match.serie?.full_name,
+    match.serie?.name,
+    match.tournament.serie?.full_name,
+    match.tournament.serie?.name,
+    match.tournament.name,
+  ]
+    .filter((part): part is string => Boolean(part && part.trim()))
+    .join(" ")
+    .toLowerCase();
+
+  return MAJOR_TOURNAMENT_KEYWORDS.some((keyword) =>
+    tournamentLabels.includes(keyword),
+  );
 }
 
 function mapMatchStatus(raw: string): MatchStatus {
@@ -313,24 +386,37 @@ async function fetchPandaScoreEndpoint(
 
 /**
  * Fetches running, upcoming, and past CS2 matches from PandaScore,
- * strips 100% of betting/odds fields, and normalizes to supabase/schema.sql.
+ * strips 100% of betting/odds fields, filters to Tier S/A or major organizers
+ * (configurable via PANDASCORE_FILTER_TIERS), and normalizes to supabase/schema.sql.
  */
 export async function fetchAndNormalizePandaScoreMatches(
-  token: string,
+  token?: string,
 ): Promise<PandaScoreSyncBundle> {
+  const resolvedToken = token?.trim() || getPandaScoreApiToken();
+  if (!resolvedToken) {
+    throw new Error(
+      "PANDASCORE_API_TOKEN (or PANDASCORE_API_KEY) is not configured.",
+    );
+  }
+
+  const filterTiers = getPandaScoreFilterTiers();
+
   const [running, upcoming, past] = await Promise.all([
-    fetchPandaScoreEndpoint("/csgo/matches/running?per_page=25", token),
+    fetchPandaScoreEndpoint("/csgo/matches/running?per_page=50", resolvedToken),
     fetchPandaScoreEndpoint(
-      "/csgo/matches/upcoming?per_page=30&sort=begin_at",
-      token,
+      "/csgo/matches/upcoming?per_page=50&sort=begin_at",
+      resolvedToken,
     ),
     fetchPandaScoreEndpoint(
-      "/csgo/matches/past?per_page=25&sort=-end_at",
-      token,
+      "/csgo/matches/past?per_page=50&sort=-end_at",
+      resolvedToken,
     ),
   ]);
 
   const rawMatches = [...running, ...upcoming, ...past];
+  const filteredMatches = rawMatches.filter((m) =>
+    isEligibleTournamentMatch(m, filterTiers),
+  );
   const tournamentsMap = new Map<number, NormalizedTournamentUpsert>();
   const teamsMap = new Map<number, NormalizedTeamUpsert>();
   const matchesMap = new Map<number, NormalizedMatchRecord>();
@@ -338,14 +424,18 @@ export async function fetchAndNormalizePandaScoreMatches(
 
   const nowIso = new Date().toISOString();
 
-  for (const m of rawMatches) {
+  for (const m of filteredMatches) {
     if (!m.tournament) continue;
 
     // 1. Tournament
     if (!tournamentsMap.has(m.tournament.id)) {
       const leagueName = m.league?.name ?? m.tournament.league?.name ?? null;
       const serieName =
-        m.tournament.serie?.full_name ?? m.tournament.serie?.name ?? null;
+        m.serie?.full_name ??
+        m.serie?.name ??
+        m.tournament.serie?.full_name ??
+        m.tournament.serie?.name ??
+        null;
       const fullName = [leagueName, serieName, m.tournament.name]
         .filter((part): part is string => Boolean(part && part.trim()))
         .join(" — ");
@@ -510,5 +600,10 @@ export async function fetchAndNormalizePandaScoreMatches(
     teams: Array.from(teamsMap.values()),
     matches: Array.from(matchesMap.values()),
     streams: Array.from(streamsMap.values()),
+    filter: {
+      tiers: filterTiers,
+      totalFetched: rawMatches.length,
+      matchedFilter: filteredMatches.length,
+    },
   };
 }
