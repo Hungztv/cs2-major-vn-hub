@@ -1,0 +1,228 @@
+{
+  "schema_version": "1.0.0",
+  "meta": {
+    "match_id": "00000000-0000-4000-8000-000000000001",
+    "tournament_slug": "cs2-major-2026",
+    "map_number": 1,
+    "map_name": "de_mirage",
+    "radar": {
+      "image_key": "de_mirage",
+      "pos_x": -3230,
+      "pos_y": 1713,
+      "scale": 5.0,
+      "canvas_size": 1024
+    },
+    "tick_rate_original": 64,
+    "tick_rate_sampled": 8,
+    "duration_seconds": 2540,
+    "teams": {
+      "team_a": {
+        "id": "00000000-0000-4000-8000-000000000101",
+        "name": "Natus Vincere",
+        "acronym": "NAVI",
+        "start_side": "CT"
+      },
+      "team_b": {
+        "id": "00000000-0000-4000-8000-000000000102",
+        "name": "FaZe Clan",
+        "acronym": "FAZE",
+        "start_side": "T"
+      }
+    },
+    "final_score": {
+      "team_a": 13,
+      "team_b": 11
+    },
+    "ai_match_summary_vi": "NAVI kiểm soát khu vực Mid cực chặt ở nửa đầu bên CT với bộ đôi smoke Window và phòng thủ Connector linh hoạt. Dù FaZe tạo sức ép lớn ở các pha execute A cuối trận, pha clutch 1v3 bản lĩnh ở round 22 đã giúp NAVI chốt hạ Mirage với tỷ số 13-11.",
+    "generated_at_utc": "2026-12-02T16:00:00Z"
+  },
+  "rounds": [
+    {
+      "round_number": 1,
+      "start_tick": 640,
+      "freeze_end_tick": 1600,
+      "end_tick": 6080,
+      "winner_side": "CT",
+      "win_reason": "bomb_defused",
+      "ct_score": 1,
+      "t_score": 0,
+      "ct_team_acronym": "NAVI",
+      "t_team_acronym": "FAZE"
+    },
+    {
+      "round_number": 22,
+      "start_tick": 128000,
+      "freeze_end_tick": 128960,
+      "end_tick": 134400,
+      "winner_side": "CT",
+      "win_reason": "ct_killed_all",
+      "ct_score": 12,
+      "t_score": 10,
+      "ct_team_acronym": "NAVI",
+      "t_team_acronym": "FAZE"
+    }
+  ],
+  "highlights": [
+    {
+      "id": "hl-r22-clutch",
+      "round_number": 22,
+      "start_tick": 131200,
+      "end_tick": 134400,
+      "type": "clutch_1v3",
+      "player_name": "jL",
+      "team_acronym": "NAVI",
+      "title_vi": "Clutch 1v3 đỉnh cao giữ site A cho NAVI",
+      "analysis_vi": "Trong thế 1 đấu 3 khi bom đã đặt ở default A, jL tận dụng góc Jungle cắt từng pha giao tranh 1v1 rời rạc của đối thủ trước khi giả defuse dụ thành công người cuối cùng ở Palace.",
+      "spoiler_sensitive": true
+    }
+  ],
+  "frames": [
+    {
+      "tick": 131200,
+      "round": 22,
+      "clock": 34.5,
+      "bomb": {
+        "state": "planted",
+        "site": "A",
+        "x": -520,
+        "y": -2085,
+        "time_left": 34.5
+      },
+      "players": [
+        {
+          "slot": 1,
+          "name": "jL",
+          "side": "CT",
+          "x": -1180,
+          "y": -1420,
+          "yaw": 315,
+          "hp": 64,
+          "armor": 88,
+          "weapon": "m4a1_silencer",
+          "alive": true,
+          "has_defuser": true,
+          "has_bomb": false
+        },
+        {
+          "slot": 6,
+          "name": "ropz",
+          "side": "T",
+          "x": -185,
+          "y": -2310,
+          "yaw": 162,
+          "hp": 100,
+          "armor": 100,
+          "weapon": "ak47",
+          "alive": true,
+          "has_defuser": false,
+          "has_bomb": false
+        }
+      ],
+      "utilities": [
+        {
+          "type": "smoke",
+          "x": -960,
+          "y": -1710,
+          "radius": 144,
+          "remaining_sec": 9.2
+        },
+        {
+          "type": "inferno",
+          "x": -480,
+          "y": -1920,
+          "radius": 110,
+          "remaining_sec": 3.4
+        }
+      ]
+    },
+    {
+      "tick": 131208,
+      "round": 22,
+      "clock": 34.375,
+      "bomb": {
+        "state": "planted",
+        "site": "A",
+        "x": -520,
+        "y": -2085,
+        "time_left": 34.375
+      },
+      "players": [
+        {
+          "slot": 1,
+          "name": "jL",
+          "side": "CT",
+          "x": -1148,
+          "y": -1452,
+          "yaw": 318,
+          "hp": 64,
+          "armor": 88,
+          "weapon": "m4a1_silencer",
+          "alive": true,
+          "has_defuser": true,
+          "has_bomb": false
+        },
+        {
+          "slot": 6,
+          "name": "ropz",
+          "side": "T",
+          "x": -210,
+          "y": -2295,
+          "yaw": 158,
+          "hp": 100,
+          "armor": 100,
+          "weapon": "ak47",
+          "alive": true,
+          "has_defuser": false,
+          "has_bomb": false
+        }
+      ],
+      "utilities": [
+        {
+          "type": "smoke",
+          "x": -960,
+          "y": -1710,
+          "radius": 144,
+          "remaining_sec": 9.075
+        }
+      ]
+    }
+  ],
+  "events": [
+    {
+      "tick": 130840,
+      "round": 22,
+      "type": "bomb_planted",
+      "player_name": "ropz",
+      "side": "T",
+      "site": "A",
+      "x": -520,
+      "y": -2085
+    },
+    {
+      "tick": 132112,
+      "round": 22,
+      "type": "kill",
+      "attacker_name": "jL",
+      "attacker_side": "CT",
+      "victim_name": "ropz",
+      "victim_side": "T",
+      "weapon": "m4a1_silencer",
+      "headshot": true,
+      "through_smoke": false,
+      "wallbang": false,
+      "x": -1120,
+      "y": -1480,
+      "victim_x": -240,
+      "victim_y": -2260
+    },
+    {
+      "tick": 134400,
+      "round": 22,
+      "type": "round_end",
+      "winner_side": "CT",
+      "win_reason": "ct_killed_all",
+      "ct_score": 12,
+      "t_score": 10
+    }
+  ]
+}
