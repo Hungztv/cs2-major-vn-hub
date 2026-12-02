@@ -31,15 +31,38 @@ export const viewport: Viewport = {
   ],
 };
 
+const rawAppDomain = process.env.NEXT_PUBLIC_APP_DOMAIN?.trim();
+const siteBaseUrl = rawAppDomain
+  ? rawAppDomain.startsWith("http")
+    ? rawAppDomain
+    : `https://${rawAppDomain}`
+  : "https://cs2-major-vn-hub.vercel.app";
+
 export const metadata: Metadata = {
+  metadataBase: new URL(siteBaseUrl),
   title: "CS2 Major VN Hub — Lịch đấu, Watch Hub & Cục diện Swiss",
   description:
-    "Trạm theo dõi PGL Major Singapore 2026 dành cho cộng đồng Counter-Strike 2 Việt Nam: lịch thi đấu giờ VN (GMT+7), xem livestream chính chủ BLV Việt Nam và chế độ Chống Spoiler toàn cục.",
+    "Trạm theo dõi CS2 dành cho cộng đồng Counter-Strike 2 Việt Nam: lịch thi đấu giờ VN (GMT+7), xem livestream chính chủ BLV Việt Nam, Highlight YouTube và chế độ Chống Spoiler toàn cục.",
   applicationName: "CS2 Major VN Hub",
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
     title: "CS2 VN Hub",
+  },
+  openGraph: {
+    type: "website",
+    locale: "vi_VN",
+    url: "/",
+    siteName: "CS2 Major VN Hub",
+    title: "CS2 Major VN Hub — Lịch đấu giờ VN, Watch Hub & Chống Spoiler",
+    description:
+      "Lịch thi đấu CS2 gom theo ngày giờ Việt Nam (GMT+7), xem livestream BLV Việt Nam, Highlight YouTube không lo bị spoil. 100% sạch, không cá cược.",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "CS2 Major VN Hub — Lịch đấu giờ VN, Watch Hub & Chống Spoiler",
+    description:
+      "Lịch thi đấu CS2 giờ Việt Nam (GMT+7), luồng BLV Việt Nam, Highlight YouTube & chế độ Chống Spoiler toàn cục.",
   },
 };
 
