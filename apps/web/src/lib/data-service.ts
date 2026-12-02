@@ -158,6 +158,10 @@ function hydrateMatches(
     });
   }
 
+  hydratedMatches.sort(
+    (a, b) => Date.parse(a.scheduled_at) - Date.parse(b.scheduled_at),
+  );
+
   return {
     tournament: primaryTournament,
     matches: hydratedMatches,
@@ -198,13 +202,13 @@ export const getMatches = cache(async (): Promise<MatchesDataset> => {
           .from("tournaments")
           .select(TOURNAMENT_COLUMNS)
           .order("start_at", { ascending: false })
-          .limit(10),
-        supabase.from("teams").select(TEAM_COLUMNS).limit(100),
+          .limit(20),
+        supabase.from("teams").select(TEAM_COLUMNS).limit(200),
         supabase
           .from("matches")
           .select(MATCH_COLUMNS)
-          .order("scheduled_at", { ascending: true })
-          .limit(80),
+          .order("scheduled_at", { ascending: false })
+          .limit(150),
         supabase
           .from("casters")
           .select(CASTER_COLUMNS)
@@ -532,10 +536,44 @@ export const getStandings = cache(async (): Promise<StandingsDataset> => {
   return result;
 });
 
+const NON_PLAYOFFS_LABEL_PATTERN =
+  /\b(group(\s+[a-z0-9])?|swiss|opening|stage\s*\d|round\s*\d|3rd\s*place|third\s*place|decider|showmatch|play-?in|qualifier|consolidation)\b/i;
+
+const PLAYOFFS_CONTEXT_PATTERN =
+  /\b(playoffs?|quarter-?finals?|semi-?finals?|grand\s*-?\s*final|tứ\s*kết|bán\s*kết|chung\s*kết)\b/i;
+
+function isGenuinePlayoffsMatch(match: MatchWithRelations): boolean {
+  if (match.stage !== "playoffs" || match.status === "canceled") {
+    return false;
+  }
+
+  const labelAndSlug = `${match.round_label ?? ""} ${match.slug}`.toLowerCase();
+  const tournamentStage = `${match.tournament.current_stage ?? ""} ${match.tournament.name}`.toLowerCase();
+
+  // Never allow group stage, Swiss, or 3rd-place decider matches into the Playoffs bracket
+  if (NON_PLAYOFFS_LABEL_PATTERN.test(labelAndSlug)) {
+    return false;
+  }
+  if (
+    /\b(group(\s+[a-z0-9])?|swiss|stage\s*\d|opening)\b/i.test(tournamentStage) &&
+    !PLAYOFFS_CONTEXT_PATTERN.test(labelAndSlug)
+  ) {
+    return false;
+  }
+
+  return (
+    PLAYOFFS_CONTEXT_PATTERN.test(labelAndSlug) ||
+    PLAYOFFS_CONTEXT_PATTERN.test(tournamentStage)
+  );
+}
+
 function classifyPlayoffsMatch(
   match: MatchWithRelations,
 ): "quarterfinals" | "semifinals" | "grand_final" | null {
   const haystack = `${match.round_label ?? ""} ${match.slug}`.toLowerCase();
+  if (NON_PLAYOFFS_LABEL_PATTERN.test(haystack)) {
+    return null;
+  }
   if (
     haystack.includes("grand final") ||
     haystack.includes("grand-final") ||
@@ -558,7 +596,7 @@ function classifyPlayoffsMatch(
   ) {
     return "quarterfinals";
   }
-  if (haystack.includes("final")) {
+  if (/\bfinal\b/.test(haystack)) {
     return "grand_final";
   }
   return null;
@@ -566,21 +604,58 @@ function classifyPlayoffsMatch(
 
 function buildPlayoffsBracketFromMatches(
   matches: MatchWithRelations[],
-): PlayoffsBracket | null {
-  const playoffsMatches = matches
-    .filter((m) => m.stage === "playoffs" && m.status !== "canceled")
+  primaryTournament: Tournament,
+): { bracket: PlayoffsBracket; tournament: Tournament } | null {
+  // Keep only genuine, explicitly classified Playoffs matches with at least one known team
+  const classifiedPlayoffs = matches
+    .filter(
+      (m) =>
+        isGenuinePlayoffsMatch(m) &&
+        classifyPlayoffsMatch(m) !== null &&
+        (m.team_a !== null || m.team_b !== null),
+    )
     .sort((a, b) => Date.parse(a.scheduled_at) - Date.parse(b.scheduled_at));
 
-  if (playoffsMatches.length === 0) {
+  if (classifiedPlayoffs.length === 0) {
+    return null;
+  }
+
+  // Group by tournament so we never mix Playoffs matches from different tournaments
+  const byTournament = new Map<string, MatchWithRelations[]>();
+  for (const m of classifiedPlayoffs) {
+    const list = byTournament.get(m.tournament_id) ?? [];
+    list.push(m);
+    byTournament.set(m.tournament_id, list);
+  }
+
+  // Prefer the active/primary tournament (or Playoffs stage of the same organizer/event)
+  const primaryOrganizer = (primaryTournament.organizer ?? "").toLowerCase();
+  let selectedList: MatchWithRelations[] | null =
+    byTournament.get(primaryTournament.id) ?? null;
+
+  if (!selectedList && primaryOrganizer) {
+    for (const list of byTournament.values()) {
+      const sample = list[0];
+      if (
+        sample &&
+        (sample.tournament.organizer ?? "").toLowerCase() === primaryOrganizer
+      ) {
+        selectedList = list;
+        break;
+      }
+    }
+  }
+
+  // If the current tournament has not entered Playoffs yet, do not force unrelated/group matches
+  if (!selectedList || selectedList.length === 0) {
     return null;
   }
 
   const qfMatches: MatchWithRelations[] = [];
   const sfMatches: MatchWithRelations[] = [];
   let gfMatch: MatchWithRelations | null = null;
-  const unclassified: MatchWithRelations[] = [];
 
-  for (const m of playoffsMatches) {
+  for (const m of selectedList) {
     const kind = classifyPlayoffsMatch(m);
     if (kind === "grand_final" && !gfMatch) {
       gfMatch = m;
@@ -588,20 +663,11 @@ function buildPlayoffsBracketFromMatches(
       sfMatches.push(m);
     } else if (kind === "quarterfinals" && qfMatches.length < 4) {
       qfMatches.push(m);
-    } else {
-      unclassified.push(m);
     }
   }
 
-  // Fill remaining slots chronologically from unclassified playoffs matches
-  for (const m of unclassified) {
-    if (qfMatches.length < 4) {
-      qfMatches.push(m);
-    } else if (sfMatches.length < 2) {
-      sfMatches.push(m);
-    } else if (!gfMatch) {
-      gfMatch = m;
-    }
+  if (qfMatches.length === 0 && sfMatches.length === 0 && !gfMatch) {
+    return null;
   }
 
   const quarterfinals: PlayoffsSlot[] = (["QF1", "QF2", "QF3", "QF4"] as const).map(
@@ -655,16 +721,19 @@ function buildPlayoffsBracketFromMatches(
   }
 
   return {
-    quarterfinals,
-    semifinals,
-    grand_final: grandFinal,
-    champion_team: championTeam,
+    tournament: selectedList[0]!.tournament,
+    bracket: {
+      quarterfinals,
+      semifinals,
+      grand_final: grandFinal,
+      champion_team: championTeam,
+    },
   };
 }
 
 /**
  * Fetches Playoffs bracket (4 Quarterfinals, 2 Semifinals, 1 Grand Final)
- * from Redis cache -> Supabase matches -> Mock Data graceful fallback.
+ * from Redis cache -> Supabase genuine Playoffs matches -> clearly-labeled Mock fallback.
  */
 export const getPlayoffsBracket = cache(async (): Promise<PlayoffsDataset> => {
   const cached = await cacheGet<PlayoffsDataset>(CACHE_KEYS.playoffs);
@@ -681,25 +750,32 @@ export const getPlayoffsBracket = cache(async (): Promise<PlayoffsDataset> => {
     };
   }
 
-  const computed = buildPlayoffsBracketFromMatches(dataset.matches);
+  const computed = buildPlayoffsBracketFromMatches(
+    dataset.matches,
+    dataset.tournament,
+  );
   if (!computed) {
     return {
-      tournament: dataset.tournament,
+      tournament: {
+        ...dataset.tournament,
+        name: `${dataset.tournament.short_name} — Chưa vào vòng Playoffs (Nhánh minh họa)`,
+        current_stage: "Nhánh Playoffs minh họa (giải hiện tại chưa mở Playoffs)",
+      },
       bracket: MOCK_PLAYOFFS_BRACKET,
       source: "mock",
     };
   }
 
   const result: PlayoffsDataset = {
-    tournament: dataset.tournament,
-    bracket: computed,
+    tournament: computed.tournament,
+    bracket: computed.bracket,
     source: "supabase",
   };
 
   const allSlots = [
-    ...computed.quarterfinals,
-    ...computed.semifinals,
-    computed.grand_final,
+    ...computed.bracket.quarterfinals,
+    ...computed.bracket.semifinals,
+    computed.bracket.grand_final,
   ];
   const hasLive = allSlots.some((s) => s.match?.status === "live");
 

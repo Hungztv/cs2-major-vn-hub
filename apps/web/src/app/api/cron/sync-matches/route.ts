@@ -8,6 +8,8 @@ import {
 import {
   fetchAndNormalizePandaScoreMatches,
   getPandaScoreApiToken,
+  getPandaScoreFilterTiers,
+  isEligibleTournamentRecord,
 } from "@/lib/adapters/pandascore";
 import { verifyCronAuthorization } from "@/lib/cron-auth";
 import { CACHE_KEYS, cacheDelete } from "@/lib/redis";
@@ -268,10 +270,81 @@ async function handleSyncMatches(request: Request): Promise<NextResponse> {
       }
     }
 
-    // 5. Invalidate hot Redis cache
+    // 5. Clean up legacy/ineligible tournaments & matches (e.g., ESL Challenger / Tier C)
+    const cleanedUp = { tournaments: 0, matches: 0 };
+    const filterTiers = getPandaScoreFilterTiers();
+    if (
+      filterTiers !== "all" &&
+      bundle.tournaments.length > 0 &&
+      matchRows.length > 0
+    ) {
+      const { data: existingTours, error: existingTourErr } = await supabase
+        .from("tournaments")
+        .select("id,slug,name,short_name,organizer,tier,pandascore_id")
+        .not("pandascore_id", "is", null);
+
+      if (existingTourErr) {
+        console.warn(
+          "[cron/sync-matches] Skip cleanup (query tournaments failed):",
+          existingTourErr.message,
+        );
+      } else {
+        const ineligibleTournamentIds = (existingTours ?? [])
+          .filter(
+            (t) =>
+              !isEligibleTournamentRecord(
+                {
+                  tier: typeof t.tier === "string" ? t.tier : null,
+                  labels: [
+                    typeof t.name === "string" ? t.name : null,
+                    typeof t.short_name === "string" ? t.short_name : null,
+                    typeof t.organizer === "string" ? t.organizer : null,
+                    typeof t.slug === "string" ? t.slug : null,
+                  ],
+                },
+                filterTiers,
+              ),
+          )
+          .map((t) => String(t.id));
+
+        if (ineligibleTournamentIds.length > 0) {
+          const { data: staleMatches, error: deleteMatchErr } = await supabase
+            .from("matches")
+            .delete()
+            .in("tournament_id", ineligibleTournamentIds)
+            .select("id");
+
+          if (deleteMatchErr) {
+            console.warn(
+              "[cron/sync-matches] Delete ineligible matches warning:",
+              deleteMatchErr.message,
+            );
+          } else {
+            cleanedUp.matches = staleMatches?.length ?? 0;
+          }
+
+          const { error: deleteTourErr } = await supabase
+            .from("tournaments")
+            .delete()
+            .in("id", ineligibleTournamentIds);
+
+          if (deleteTourErr) {
+            console.warn(
+              "[cron/sync-matches] Delete ineligible tournaments warning:",
+              deleteTourErr.message,
+            );
+          } else {
+            cleanedUp.tournaments = ineligibleTournamentIds.length;
+          }
+        }
+      }
+    }
+
+    // 6. Invalidate hot Redis cache
     await cacheDelete(
       CACHE_KEYS.matchesAll,
       CACHE_KEYS.standings,
+      CACHE_KEYS.playoffs,
       ...invalidatedMatchIds,
     );
 
@@ -279,6 +352,7 @@ async function handleSyncMatches(request: Request): Promise<NextResponse> {
       ok: true,
       filter: bundle.filter,
       bo3Enrichment: bo3Summary,
+      cleanedUp,
       synced: {
         tournaments: bundle.tournaments.length,
         teams: bundle.teams.length,

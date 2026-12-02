@@ -22,6 +22,65 @@ const MAJOR_TOURNAMENT_KEYWORDS = [
   "fissure",
 ] as const;
 
+export const EXCLUDED_TOURNAMENT_KEYWORDS = [
+  "challenger",
+  "academy",
+  "open",
+  "closed qualifier",
+  "regional",
+  "female",
+  "impact",
+  "cct",
+  "european pro league",
+] as const;
+
+export function isExcludedTournamentLabel(text: string): boolean {
+  const lower = text.toLowerCase();
+  return EXCLUDED_TOURNAMENT_KEYWORDS.some((keyword) =>
+    lower.includes(keyword),
+  );
+}
+
+export function isEligibleTournamentRecord(
+  input: {
+    tier?: string | null;
+    labels: Array<string | null | undefined>;
+  },
+  filterTiers: string,
+): boolean {
+  if (filterTiers === "all") return true;
+
+  const combinedLabels = input.labels
+    .filter((part): part is string => Boolean(part && part.trim()))
+    .join(" ")
+    .toLowerCase();
+
+  // Strictly block Tier C / qualifier / academy / Challenger leagues even if organizer keyword matches
+  if (isExcludedTournamentLabel(combinedLabels)) {
+    return false;
+  }
+
+  const allowedTiers = new Set(
+    filterTiers
+      .split(",")
+      .map((tier) => tier.trim().toLowerCase())
+      .filter(Boolean),
+  );
+  if (allowedTiers.size === 0) {
+    allowedTiers.add("s");
+    allowedTiers.add("a");
+  }
+
+  const tier = input.tier?.trim().toLowerCase();
+  if (tier && allowedTiers.has(tier)) {
+    return true;
+  }
+
+  return MAJOR_TOURNAMENT_KEYWORDS.some((keyword) =>
+    combinedLabels.includes(keyword),
+  );
+}
+
 export function getPandaScoreApiToken(): string | undefined {
   const token =
     process.env.PANDASCORE_API_TOKEN?.trim() ||
@@ -194,39 +253,40 @@ function isEligibleTournamentMatch(
   filterTiers: string,
 ): boolean {
   if (!match.tournament) return false;
-  if (filterTiers === "all") return true;
-
-  const allowedTiers = new Set(
-    filterTiers
-      .split(",")
-      .map((tier) => tier.trim().toLowerCase())
-      .filter(Boolean),
+  return isEligibleTournamentRecord(
+    {
+      tier: match.tournament.tier,
+      labels: [
+        match.league?.name,
+        match.tournament.league?.name,
+        match.serie?.full_name,
+        match.serie?.name,
+        match.tournament.serie?.full_name,
+        match.tournament.serie?.name,
+        match.tournament.name,
+        match.tournament.slug,
+      ],
+    },
+    filterTiers,
   );
-  if (allowedTiers.size === 0) {
-    allowedTiers.add("s");
-    allowedTiers.add("a");
-  }
+}
 
-  const tier = match.tournament.tier?.trim().toLowerCase();
-  if (tier && allowedTiers.has(tier)) {
-    return true;
-  }
-
-  const tournamentLabels = [
-    match.league?.name,
-    match.tournament.league?.name,
-    match.serie?.full_name,
-    match.serie?.name,
-    match.tournament.serie?.full_name,
-    match.tournament.serie?.name,
-    match.tournament.name,
-  ]
-    .filter((part): part is string => Boolean(part && part.trim()))
-    .join(" ")
-    .toLowerCase();
-
-  return MAJOR_TOURNAMENT_KEYWORDS.some((keyword) =>
-    tournamentLabels.includes(keyword),
+function isEligibleTournamentObject(
+  tournament: PandaScoreTournament,
+  filterTiers: string,
+): boolean {
+  return isEligibleTournamentRecord(
+    {
+      tier: tournament.tier,
+      labels: [
+        tournament.league?.name,
+        tournament.serie?.full_name,
+        tournament.serie?.name,
+        tournament.name,
+        tournament.slug,
+      ],
+    },
+    filterTiers,
   );
 }
 
@@ -251,17 +311,52 @@ function mapBestOf(num: number): BestOfFormat {
   return 1;
 }
 
-function inferStage(tournamentName: string): MatchStage {
-  const lower = tournamentName.toLowerCase();
-  if (lower.includes("playoff") || lower.includes("final")) return "playoffs";
-  if (lower.includes("opening")) return "opening";
-  if (lower.includes("showmatch")) return "showmatch";
+function extractRoundLabel(matchName: string, tournamentName: string): string {
+  const colonIdx = matchName.indexOf(":");
+  if (colonIdx > 0) {
+    const prefix = matchName.slice(0, colonIdx).trim();
+    if (prefix.length > 0 && prefix.length <= 60) {
+      return prefix;
+    }
+  }
+  return tournamentName;
+}
+
+function inferStage(tournamentName: string, matchName = ""): MatchStage {
+  const tourLower = tournamentName.toLowerCase();
+  const matchLower = matchName.toLowerCase();
+
+  if (tourLower.includes("showmatch") || matchLower.includes("showmatch")) {
+    return "showmatch";
+  }
   if (
-    lower.includes("elimination") ||
-    lower.includes("swiss") ||
-    lower.includes("stage")
+    tourLower.includes("group") ||
+    tourLower.includes("swiss") ||
+    tourLower.includes("elimination") ||
+    tourLower.includes("stage 2") ||
+    tourLower.includes("stage 3")
   ) {
     return "elimination";
+  }
+  if (tourLower.includes("opening") || tourLower.includes("stage 1")) {
+    return "opening";
+  }
+  if (tourLower.includes("stage")) {
+    return "elimination";
+  }
+  if (
+    tourLower.includes("playoff") ||
+    tourLower.includes("quarterfinal") ||
+    tourLower.includes("semifinal") ||
+    tourLower.includes("grand final") ||
+    matchLower.includes("quarterfinal") ||
+    matchLower.includes("semifinal") ||
+    matchLower.includes("grand final")
+  ) {
+    return "playoffs";
+  }
+  if (tourLower.includes("final") && !tourLower.includes("qualifier")) {
+    return "playoffs";
   }
   return "other";
 }
@@ -359,10 +454,10 @@ function normalizeCountryCode(location: string | null): string | null {
   return /^[A-Z]{2}$/.test(trimmed) ? trimmed : null;
 }
 
-async function fetchPandaScoreEndpoint(
+async function fetchPandaScoreArray<T>(
   path: string,
   token: string,
-): Promise<PandaScoreMatch[]> {
+): Promise<T[]> {
   const response = await fetch(`${PANDASCORE_API_BASE}${path}`, {
     headers: {
       Authorization: `Bearer ${token}`,
@@ -380,13 +475,62 @@ async function fetchPandaScoreEndpoint(
   const rawJson: unknown = await response.json();
   // ZERO TOLERANCE: strip all betting/odds/bookmaker fields immediately
   const sanitized = stripBettingFields(rawJson);
-  return Array.isArray(sanitized) ? (sanitized as PandaScoreMatch[]) : [];
+  return Array.isArray(sanitized) ? (sanitized as T[]) : [];
+}
+
+async function fetchTierFilteredTournamentIds(
+  filterTiers: string,
+  token: string,
+): Promise<number[]> {
+  const normalizedTiers = filterTiers
+    .split(",")
+    .map((t) => t.trim().toLowerCase())
+    .filter(Boolean)
+    .join(",");
+  const tierQuery = encodeURIComponent(normalizedTiers || DEFAULT_FILTER_TIERS);
+
+  const [runningTours, upcomingTours, pastTours] = await Promise.all([
+    fetchPandaScoreArray<PandaScoreTournament>(
+      `/csgo/tournaments/running?per_page=20&filter[tier]=${tierQuery}`,
+      token,
+    ),
+    fetchPandaScoreArray<PandaScoreTournament>(
+      `/csgo/tournaments/upcoming?per_page=15&sort=begin_at&filter[tier]=${tierQuery}`,
+      token,
+    ),
+    fetchPandaScoreArray<PandaScoreTournament>(
+      `/csgo/tournaments/past?per_page=15&sort=-end_at&filter[tier]=${tierQuery}`,
+      token,
+    ),
+  ]);
+
+  const orderedIds: number[] = [];
+  const seen = new Set<number>();
+
+  const collect = (list: PandaScoreTournament[], limit: number) => {
+    let added = 0;
+    for (const t of list) {
+      if (added >= limit) break;
+      if (seen.has(t.id)) continue;
+      if (!isEligibleTournamentObject(t, filterTiers)) continue;
+      seen.add(t.id);
+      orderedIds.push(t.id);
+      added += 1;
+    }
+  };
+
+  // Prioritize active/live tournaments, then near upcoming, then recent past Tier S/A tournaments
+  collect(runningTours, 6);
+  collect(upcomingTours, 3);
+  collect(pastTours, 5);
+
+  return orderedIds;
 }
 
 /**
  * Fetches running, upcoming, and past CS2 matches from PandaScore,
  * strips 100% of betting/odds fields, filters to Tier S/A or major organizers
- * (configurable via PANDASCORE_FILTER_TIERS), and normalizes to supabase/schema.sql.
+ * while blocking Challenger/Academy/CCT/Regional leagues, and normalizes to supabase/schema.sql.
  */
 export async function fetchAndNormalizePandaScoreMatches(
   token?: string,
@@ -399,21 +543,56 @@ export async function fetchAndNormalizePandaScoreMatches(
   }
 
   const filterTiers = getPandaScoreFilterTiers();
+  let rawMatches: PandaScoreMatch[] = [];
 
-  const [running, upcoming, past] = await Promise.all([
-    fetchPandaScoreEndpoint("/csgo/matches/running?per_page=50", resolvedToken),
-    fetchPandaScoreEndpoint(
-      "/csgo/matches/upcoming?per_page=50&sort=begin_at",
+  if (filterTiers !== "all") {
+    const tournamentIds = await fetchTierFilteredTournamentIds(
+      filterTiers,
       resolvedToken,
-    ),
-    fetchPandaScoreEndpoint(
-      "/csgo/matches/past?per_page=50&sort=-end_at",
-      resolvedToken,
-    ),
-  ]);
+    );
 
-  const rawMatches = [...running, ...upcoming, ...past];
-  const filteredMatches = rawMatches.filter((m) =>
+    if (tournamentIds.length > 0) {
+      const idFilter = tournamentIds.join(",");
+      const [running, upcoming, past] = await Promise.all([
+        fetchPandaScoreArray<PandaScoreMatch>(
+          `/csgo/matches/running?filter[tournament_id]=${idFilter}&per_page=100`,
+          resolvedToken,
+        ),
+        fetchPandaScoreArray<PandaScoreMatch>(
+          `/csgo/matches/upcoming?filter[tournament_id]=${idFilter}&per_page=100&sort=begin_at`,
+          resolvedToken,
+        ),
+        fetchPandaScoreArray<PandaScoreMatch>(
+          `/csgo/matches/past?filter[tournament_id]=${idFilter}&per_page=100&sort=-end_at`,
+          resolvedToken,
+        ),
+      ]);
+      rawMatches = [...running, ...upcoming, ...past];
+    }
+  }
+
+  if (rawMatches.length === 0) {
+    const [running, upcoming, past] = await Promise.all([
+      fetchPandaScoreArray<PandaScoreMatch>(
+        "/csgo/matches/running?per_page=100",
+        resolvedToken,
+      ),
+      fetchPandaScoreArray<PandaScoreMatch>(
+        "/csgo/matches/upcoming?per_page=100&sort=begin_at",
+        resolvedToken,
+      ),
+      fetchPandaScoreArray<PandaScoreMatch>(
+        "/csgo/matches/past?per_page=100&sort=-end_at",
+        resolvedToken,
+      ),
+    ]);
+    rawMatches = [...running, ...upcoming, ...past];
+  }
+
+  const dedupedMatches = Array.from(
+    new Map<number, PandaScoreMatch>(rawMatches.map((m) => [m.id, m])).values(),
+  );
+  const filteredMatches = dedupedMatches.filter((m) =>
     isEligibleTournamentMatch(m, filterTiers),
   );
   const tournamentsMap = new Map<number, NormalizedTournamentUpsert>();
@@ -536,8 +715,8 @@ export async function fetchAndNormalizePandaScoreMatches(
       team_a_pandascore_id: teamA?.id ?? null,
       team_b_pandascore_id: teamB?.id ?? null,
       winner_pandascore_id: validWinnerId,
-      stage: inferStage(m.tournament.name),
-      round_label: m.tournament.name,
+      stage: inferStage(m.tournament.name, m.name),
+      round_label: extractRoundLabel(m.name, m.tournament.name),
       swiss_record: null,
       best_of: mapBestOf(m.number_of_games),
       status: normalizedStatus,
@@ -601,7 +780,7 @@ export async function fetchAndNormalizePandaScoreMatches(
     streams: Array.from(streamsMap.values()),
     filter: {
       tiers: filterTiers,
-      totalFetched: rawMatches.length,
+      totalFetched: dedupedMatches.length,
       matchedFilter: filteredMatches.length,
     },
   };
