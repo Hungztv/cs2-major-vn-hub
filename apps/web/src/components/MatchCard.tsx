@@ -1,9 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { Eye, EyeOff, Play, RotateCcw, Tv } from "lucide-react";
+import { CalendarPlus, Eye, EyeOff, Play, RotateCcw, Tv } from "lucide-react";
 import { TeamLogo } from "@/components/TeamLogo";
+import { useFollowedTeams } from "@/hooks/useFollowedTeams";
 import { useSpoilerFree } from "@/hooks/useSpoilerFree";
+import { buildGoogleCalendarUrl } from "@/lib/calendar";
 import {
   formatCountdown,
   formatMapName,
@@ -58,10 +60,16 @@ export function MatchCard({
 }: MatchCardProps) {
   const { isSpoilerFree, shouldHide, isLocallyRevealed, toggleLocalReveal } =
     useSpoilerFree();
+  const { followedSet } = useFollowedTeams();
 
   const isLive = match.status === "live";
   const isFinished = match.status === "finished";
   const isScheduled = match.status === "scheduled";
+
+  const hasFollowedTeam =
+    (match.team_a !== null && followedSet.has(match.team_a.id)) ||
+    (match.team_b !== null && followedSet.has(match.team_b.id));
+  const calendarUrl = isScheduled ? buildGoogleCalendarUrl(match) : null;
 
   const hasScore = isLive || isFinished;
   const hideResult = hasScore && shouldHide(match.id);
@@ -167,12 +175,35 @@ export function MatchCard({
           </span>
         </div>
 
-        <Link
-          href={`/matches/${match.id}`}
-          className={`inline-flex h-7 shrink-0 items-center justify-center gap-1 rounded-lg px-2.5 text-[11px] font-bold transition-colors ${ctaClassName}`}
-        >
-          {renderCtaContent()}
-        </Link>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {calendarUrl ? (
+            <a
+              href={calendarUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Thêm trận đấu vào Google Calendar"
+              title={
+                hasFollowedTeam
+                  ? "Đội bạn theo dõi — thêm vào Google Calendar"
+                  : "Thêm vào Google Calendar"
+              }
+              className={`inline-flex h-7 w-7 items-center justify-center rounded-lg border transition-colors ${
+                hasFollowedTeam
+                  ? "border-cs2-t/50 bg-cs2-t/15 text-cs2-t hover:bg-cs2-t hover:text-cs2-t-fg"
+                  : "border-border-subtle bg-bg-primary text-text-secondary hover:border-border-strong hover:text-text-primary"
+              }`}
+            >
+              <CalendarPlus className="h-3.5 w-3.5" aria-hidden="true" />
+            </a>
+          ) : null}
+
+          <Link
+            href={`/matches/${match.id}`}
+            className={`inline-flex h-7 shrink-0 items-center justify-center gap-1 rounded-lg px-2.5 text-[11px] font-bold transition-colors ${ctaClassName}`}
+          >
+            {renderCtaContent()}
+          </Link>
+        </div>
       </div>
 
       {/* Desktop Column 1: Kickoff Time / LIVE Telemetry / Countdown */}
@@ -455,12 +486,35 @@ export function MatchCard({
           </div>
         </div>
 
-        <Link
-          href={`/matches/${match.id}`}
-          className={`inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors ${ctaClassName}`}
-        >
-          {renderCtaContent()}
-        </Link>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {calendarUrl ? (
+            <a
+              href={calendarUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Thêm trận đấu vào Google Calendar"
+              title={
+                hasFollowedTeam
+                  ? "Đội bạn theo dõi — thêm vào Google Calendar"
+                  : "Thêm vào Google Calendar"
+              }
+              className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border transition-colors ${
+                hasFollowedTeam
+                  ? "border-cs2-t/50 bg-cs2-t/15 text-cs2-t hover:bg-cs2-t hover:text-cs2-t-fg"
+                  : "border-border-subtle bg-bg-primary text-text-secondary hover:border-border-strong hover:text-text-primary"
+              }`}
+            >
+              <CalendarPlus className="h-4 w-4" aria-hidden="true" />
+            </a>
+          ) : null}
+
+          <Link
+            href={`/matches/${match.id}`}
+            className={`inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors ${ctaClassName}`}
+          >
+            {renderCtaContent()}
+          </Link>
+        </div>
       </div>
     </article>
   );

@@ -1,5 +1,6 @@
 import { ShieldCheck } from "lucide-react";
 import { CoffeeSupportButton } from "@/components/CoffeeSupportButton";
+import { PwaInstallButton } from "@/components/PwaInstallButton";
 
 export function Footer() {
   return (
@@ -17,10 +18,11 @@ export function Footer() {
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             <span className="font-mono text-xs text-text-muted">
               UTC → Asia/Ho_Chi_Minh
             </span>
+            <PwaInstallButton />
             <CoffeeSupportButton />
           </div>
         </div>

@@ -1,4 +1,5 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
+import { Analytics } from "@vercel/analytics/next";
 import { Be_Vietnam_Pro, JetBrains_Mono } from "next/font/google";
 import { Footer } from "@/components/Footer";
 import { Navbar } from "@/components/Navbar";
@@ -23,10 +24,23 @@ const jetbrainsMono = JetBrains_Mono({
   display: "swap",
 });
 
+export const viewport: Viewport = {
+  themeColor: [
+    { media: "(prefers-color-scheme: dark)", color: "#0b0e14" },
+    { media: "(prefers-color-scheme: light)", color: "#f8fafc" },
+  ],
+};
+
 export const metadata: Metadata = {
   title: "CS2 Major VN Hub — Lịch đấu, Watch Hub & Cục diện Swiss",
   description:
     "Trạm theo dõi PGL Major Singapore 2026 dành cho cộng đồng Counter-Strike 2 Việt Nam: lịch thi đấu giờ VN (GMT+7), xem livestream chính chủ BLV Việt Nam và chế độ Chống Spoiler toàn cục.",
+  applicationName: "CS2 Major VN Hub",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: "CS2 VN Hub",
+  },
 };
 
 export default async function RootLayout({
@@ -59,6 +73,7 @@ export default async function RootLayout({
           </main>
           <Footer />
         </SpoilerFreeProvider>
+        <Analytics />
       </body>
     </html>
   );

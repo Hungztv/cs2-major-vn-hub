@@ -17,6 +17,7 @@ SET search_path TO cs2_major, public;
 CREATE OR REPLACE FUNCTION cs2_major.set_updated_at_utc()
 RETURNS TRIGGER
 LANGUAGE plpgsql
+SET search_path = ''
 AS $$
 BEGIN
     NEW.updated_at = timezone('utc', now());
@@ -266,11 +267,33 @@ CREATE TABLE IF NOT EXISTS cs2_major.match_votes (
     selected_team_id        UUID NOT NULL REFERENCES cs2_major.teams(id) ON DELETE CASCADE,
     voter_fingerprint_hash  TEXT NOT NULL,
     created_at              TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now()),
+    updated_at              TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now()),
     CONSTRAINT match_votes_one_per_match UNIQUE (match_id, voter_fingerprint_hash)
 );
 
 CREATE INDEX IF NOT EXISTS idx_match_votes_match_team
     ON cs2_major.match_votes (match_id, selected_team_id);
+
+-- ============================================================================
+-- 8. match_comments — Bình luận trực tiếp trong phòng xem (Chống spam/cá cược)
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS cs2_major.match_comments (
+    id                      UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    match_id                UUID NOT NULL REFERENCES cs2_major.matches(id) ON DELETE CASCADE,
+    author_name             TEXT NOT NULL CHECK (char_length(btrim(author_name)) BETWEEN 2 AND 24),
+    team_flair              TEXT NOT NULL DEFAULT 'neutral' CHECK (team_flair IN ('team_a', 'team_b', 'neutral')),
+    content                 TEXT NOT NULL CHECK (char_length(btrim(content)) BETWEEN 1 AND 280),
+    client_hash             TEXT NOT NULL,
+    is_hidden               BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at              TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now())
+);
+
+CREATE INDEX IF NOT EXISTS idx_match_comments_match_visible
+    ON cs2_major.match_comments (match_id, created_at DESC)
+    WHERE is_hidden = FALSE;
+
+CREATE INDEX IF NOT EXISTS idx_match_comments_rate_limit
+    ON cs2_major.match_comments (client_hash, created_at DESC);
 
 -- ============================================================================
 -- Row Level Security (RLS) Baseline
@@ -284,6 +307,7 @@ ALTER TABLE cs2_major.casters ENABLE ROW LEVEL SECURITY;
 ALTER TABLE cs2_major.match_streams ENABLE ROW LEVEL SECURITY;
 ALTER TABLE cs2_major.demo_replays ENABLE ROW LEVEL SECURITY;
 ALTER TABLE cs2_major.match_votes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE cs2_major.match_comments ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY "Public read tournaments" ON cs2_major.tournaments FOR SELECT USING (TRUE);
 CREATE POLICY "Public read teams" ON cs2_major.teams FOR SELECT USING (TRUE);

@@ -5,6 +5,7 @@ import { useMemo, useState, useSyncExternalStore } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
+  CalendarPlus,
   Clock,
   ExternalLink,
   Eye,
@@ -19,9 +20,12 @@ import {
   Tv,
   Users,
 } from "lucide-react";
+import { MatchFanVoteCard } from "@/components/MatchFanVoteCard";
+import { MatchLiveComments } from "@/components/MatchLiveComments";
 import { TeamLogo } from "@/components/TeamLogo";
 import { useSpoilerFree } from "@/hooks/useSpoilerFree";
 import type { YouTubeHighlightVideo } from "@/lib/adapters/youtube-rss";
+import { buildGoogleCalendarUrl } from "@/lib/calendar";
 import {
   formatMapName,
   formatViewerCount,
@@ -258,6 +262,18 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
                 Nhánh {match.swiss_record}
               </span>
             </>
+          ) : null}
+          {match.status === "scheduled" ? (
+            <a
+              href={buildGoogleCalendarUrl(match)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="ml-1 inline-flex h-8 items-center gap-1.5 rounded-md border border-cs2-t/45 bg-cs2-t/12 px-2.5 text-xs font-bold text-cs2-t transition-colors hover:bg-cs2-t hover:text-cs2-t-fg"
+              title="Thêm trận đấu này vào Google Calendar để nhắc giờ"
+            >
+              <CalendarPlus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Thêm vào Lịch</span>
+            </a>
           ) : null}
         </div>
       </div>
@@ -977,6 +993,12 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
           </div>
         ) : null}
       </section>
+
+      {/* Community Engagement: Fan Vote (Non-Betting) + Live Match Room Comments */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]">
+        <MatchFanVoteCard match={match} />
+        <MatchLiveComments match={match} />
+      </div>
     </div>
   );
 }
