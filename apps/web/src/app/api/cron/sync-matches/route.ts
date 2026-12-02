@@ -1,3 +1,4 @@
+import { revalidatePath } from "next/cache";
 import { NextResponse } from "next/server";
 import {
   enrichPandaScoreMatchesWithBo3,
@@ -340,13 +341,15 @@ async function handleSyncMatches(request: Request): Promise<NextResponse> {
       }
     }
 
-    // 6. Invalidate hot Redis cache
+    // 6. Invalidate hot Redis cache & Next.js ISR Full Route Cache
     await cacheDelete(
       CACHE_KEYS.matchesAll,
       CACHE_KEYS.standings,
       CACHE_KEYS.playoffs,
       ...invalidatedMatchIds,
     );
+    revalidatePath("/", "layout");
+    revalidatePath("/standings");
 
     return NextResponse.json({
       ok: true,

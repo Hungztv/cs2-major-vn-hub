@@ -6,6 +6,8 @@ import {
   getPlayoffsBracket,
 } from "@/lib/data-service";
 
+export const revalidate = 60;
+
 interface WatchHubPageProps {
   params: Promise<{ id: string }>;
 }

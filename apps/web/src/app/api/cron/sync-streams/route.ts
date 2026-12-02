@@ -1,3 +1,4 @@
+import { revalidatePath } from "next/cache";
 import { NextResponse } from "next/server";
 import { scanTwitchCasters, type ScannedStream } from "@/lib/adapters/twitch";
 import { scanYouTubeCasters } from "@/lib/adapters/youtube";
@@ -201,12 +202,13 @@ async function handleSyncStreams(request: Request): Promise<NextResponse> {
       }
     }
 
-    // 5. Invalidate Redis caches
+    // 5. Invalidate Redis caches & Next.js ISR Full Route Cache
     const keysToInvalidate = [
       CACHE_KEYS.matchesAll,
       ...Array.from(affectedMatchIds).map((id) => CACHE_KEYS.matchById(id)),
     ];
     await cacheDelete(...keysToInvalidate);
+    revalidatePath("/", "layout");
 
     return NextResponse.json({
       ok: true,

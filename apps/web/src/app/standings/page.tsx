@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { StandingsHubClient } from "@/components/StandingsHubClient";
 import { getPlayoffsBracket, getStandings } from "@/lib/data-service";
 
+export const revalidate = 60;
+
 export const metadata: Metadata = {
   title:
     "Bảng Swiss & Nhánh Playoffs — PGL Major Singapore 2026 | CS2 Major VN Hub",
