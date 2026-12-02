@@ -188,6 +188,8 @@ export type SwissRecordBucket =
   | "1-2"
   | "0-1"
   | "0-2"
+  | "2-3"
+  | "1-3"
   | "0-3"
   | "0-0";
 export type SwissStandingStatus = "qualified" | "contending" | "eliminated";
@@ -229,4 +231,25 @@ export interface PlayoffsBracket {
   semifinals: readonly PlayoffsSlot[];
   grand_final: PlayoffsSlot;
   champion_team: Team | null;
+}
+
+export interface StandingsStageView {
+  id: string;
+  label: string;
+  short_label: string;
+  stage_badge: string | null;
+  tournament: Tournament;
+  swiss_standings: SwissStandingEntry[];
+  playoffs_bracket: PlayoffsBracket | null;
+  match_count: number;
+  has_live: boolean;
+  has_swiss: boolean;
+  has_playoffs: boolean;
+  default_tab: "swiss" | "playoffs";
+}
+
+export interface StandingsHubDataset {
+  stages: StandingsStageView[];
+  default_stage_id: string;
+  source: "supabase" | "cache" | "mock";
 }

@@ -24,6 +24,8 @@ import type {
   MatchWithRelations,
   PlayoffsBracket,
   PlayoffsSlot,
+  StandingsHubDataset,
+  StandingsStageView,
   StreamWithCaster,
   SwissRecordBucket,
   SwissStandingEntry,
@@ -59,6 +61,8 @@ const CASTER_COLUMNS =
   "id,name,slug,platform,language,channel_id,channel_handle,channel_url,youtube_uploads_playlist_id,avatar_url,is_official,is_active,priority,created_at,updated_at";
 const STREAM_COLUMNS =
   "id,match_id,caster_id,platform,external_stream_id,title,stream_url,embed_url,is_embeddable,status,viewer_count,scheduled_start_at,started_at,match_confidence,last_checked_at,created_at,updated_at";
+
+const STANDINGS_HUB_CACHE_KEY = `${CACHE_KEYS.standings}:hub:v2`;
 
 function sortStreams(streams: StreamWithCaster[]): StreamWithCaster[] {
   return [...streams].sort((a, b) => {
@@ -202,13 +206,13 @@ export const getMatches = cache(async (): Promise<MatchesDataset> => {
           .from("tournaments")
           .select(TOURNAMENT_COLUMNS)
           .order("start_at", { ascending: false })
-          .limit(20),
-        supabase.from("teams").select(TEAM_COLUMNS).limit(200),
+          .limit(30),
+        supabase.from("teams").select(TEAM_COLUMNS).limit(250),
         supabase
           .from("matches")
           .select(MATCH_COLUMNS)
           .order("scheduled_at", { ascending: false })
-          .limit(150),
+          .limit(250),
         supabase
           .from("casters")
           .select(CASTER_COLUMNS)
@@ -218,7 +222,7 @@ export const getMatches = cache(async (): Promise<MatchesDataset> => {
           .from("match_streams")
           .select(STREAM_COLUMNS)
           .order("viewer_count", { ascending: false })
-          .limit(120),
+          .limit(150),
       ]);
 
     if (
@@ -315,6 +319,8 @@ const VALID_SWISS_BUCKETS: ReadonlySet<string> = new Set<SwissRecordBucket>([
   "1-2",
   "0-1",
   "0-2",
+  "2-3",
+  "1-3",
   "0-3",
   "0-0",
 ]);
@@ -327,35 +333,27 @@ function mapWinsLossesToBucket(wins: number, losses: number): SwissRecordBucket 
     return candidate as SwissRecordBucket;
   }
   if (clampedW >= 3) return "3-2";
-  if (clampedL >= 3) return "0-3";
+  if (clampedL >= 3) return "2-3";
   return "0-0";
 }
 
-function selectActiveSwissMatches(
-  matches: MatchWithRelations[],
-): MatchWithRelations[] {
-  const eliminationMatches = matches.filter((m) => m.stage === "elimination");
-  if (eliminationMatches.some((m) => m.status === "finished")) {
-    return eliminationMatches;
-  }
-  const openingMatches = matches.filter((m) => m.stage === "opening");
-  if (openingMatches.some((m) => m.status === "finished")) {
-    return openingMatches;
-  }
-  return [];
-}
-
-function buildSwissStandingsFromMatches(
-  matches: MatchWithRelations[],
+/**
+ * Computes Swiss standings strictly from a pre-scoped set of matches belonging to
+ * a single tournament/stage so teams from different tournaments or stages never mix.
+ */
+function buildSwissStandingsFromScopedMatches(
+  scopedMatches: MatchWithRelations[],
 ): SwissStandingEntry[] {
-  const swissStageMatches = selectActiveSwissMatches(matches);
-  const finishedMatches = swissStageMatches
-    .filter((m) => m.status === "finished" && m.team_a && m.team_b)
-    .sort((a, b) => Date.parse(a.scheduled_at) - Date.parse(b.scheduled_at));
-
-  if (finishedMatches.length === 0) {
+  const activeMatches = scopedMatches.filter(
+    (m) => m.status !== "canceled" && m.stage !== "showmatch",
+  );
+  if (activeMatches.length === 0) {
     return [];
   }
+
+  const finishedMatches = activeMatches
+    .filter((m) => m.status === "finished" && m.team_a && m.team_b)
+    .sort((a, b) => Date.parse(a.scheduled_at) - Date.parse(b.scheduled_at));
 
   interface Accumulator {
     team: Team;
@@ -449,9 +447,8 @@ function buildSwissStandingsFromMatches(
     });
   }
 
-  // Ensure any team scheduled/live in this Swiss stage also appears in standings
-  for (const m of swissStageMatches) {
-    if (m.status === "canceled") continue;
+  // Ensure any team scheduled/live in this exact Swiss stage also appears in standings
+  for (const m of activeMatches) {
     if (m.team_a) ensureTeam(m.team_a);
     if (m.team_b) ensureTeam(m.team_b);
   }
@@ -500,42 +497,6 @@ function buildSwissStandingsFromMatches(
     });
 }
 
-/**
- * Fetches Swiss standings from cache -> derived Supabase Swiss matches -> Mock Data fallback.
- */
-export const getStandings = cache(async (): Promise<StandingsDataset> => {
-  const cached = await cacheGet<StandingsDataset>(CACHE_KEYS.standings);
-  if (cached && cached.standings.length > 0) {
-    return { ...cached, source: "cache" };
-  }
-
-  const dataset = await getMatches();
-  if (dataset.source === "mock") {
-    return {
-      tournament: MOCK_TOURNAMENT,
-      standings: [...MOCK_SWISS_STANDINGS],
-      source: "mock",
-    };
-  }
-
-  const computed = buildSwissStandingsFromMatches(dataset.matches);
-  if (computed.length === 0) {
-    return {
-      tournament: dataset.tournament,
-      standings: [...MOCK_SWISS_STANDINGS],
-      source: "mock",
-    };
-  }
-
-  const result: StandingsDataset = {
-    tournament: dataset.tournament,
-    standings: computed,
-    source: "supabase",
-  };
-  await cacheSet(CACHE_KEYS.standings, result, CACHE_TTL_SECONDS.standings);
-  return result;
-});
-
 const NON_PLAYOFFS_LABEL_PATTERN =
   /\b(group(\s+[a-z0-9])?|swiss|opening|stage\s*\d|round\s*\d|3rd\s*place|third\s*place|decider|showmatch|play-?in|qualifier|consolidation)\b/i;
 
@@ -548,14 +509,17 @@ function isGenuinePlayoffsMatch(match: MatchWithRelations): boolean {
   }
 
   const labelAndSlug = `${match.round_label ?? ""} ${match.slug}`.toLowerCase();
-  const tournamentStage = `${match.tournament.current_stage ?? ""} ${match.tournament.name}`.toLowerCase();
+  const tournamentStage =
+    `${match.tournament.current_stage ?? ""} ${match.tournament.name}`.toLowerCase();
 
   // Never allow group stage, Swiss, or 3rd-place decider matches into the Playoffs bracket
   if (NON_PLAYOFFS_LABEL_PATTERN.test(labelAndSlug)) {
     return false;
   }
   if (
-    /\b(group(\s+[a-z0-9])?|swiss|stage\s*\d|opening)\b/i.test(tournamentStage) &&
+    /\b(group(\s+[a-z0-9])?|swiss|stage\s*\d|opening)\b/i.test(
+      tournamentStage,
+    ) &&
     !PLAYOFFS_CONTEXT_PATTERN.test(labelAndSlug)
   ) {
     return false;
@@ -602,12 +566,14 @@ function classifyPlayoffsMatch(
   return null;
 }
 
-function buildPlayoffsBracketFromMatches(
-  matches: MatchWithRelations[],
-  primaryTournament: Tournament,
-): { bracket: PlayoffsBracket; tournament: Tournament } | null {
-  // Keep only genuine, explicitly classified Playoffs matches with at least one known team
-  const classifiedPlayoffs = matches
+/**
+ * Builds a Playoffs bracket strictly from genuine Playoffs matches within a single
+ * tournament's match list. Returns null if that tournament has not entered Playoffs yet.
+ */
+function buildPlayoffsBracketForScopedMatches(
+  scopedMatches: MatchWithRelations[],
+): PlayoffsBracket | null {
+  const classifiedPlayoffs = scopedMatches
     .filter(
       (m) =>
         isGenuinePlayoffsMatch(m) &&
@@ -620,42 +586,11 @@ function buildPlayoffsBracketFromMatches(
     return null;
   }
 
-  // Group by tournament so we never mix Playoffs matches from different tournaments
-  const byTournament = new Map<string, MatchWithRelations[]>();
-  for (const m of classifiedPlayoffs) {
-    const list = byTournament.get(m.tournament_id) ?? [];
-    list.push(m);
-    byTournament.set(m.tournament_id, list);
-  }
-
-  // Prefer the active/primary tournament (or Playoffs stage of the same organizer/event)
-  const primaryOrganizer = (primaryTournament.organizer ?? "").toLowerCase();
-  let selectedList: MatchWithRelations[] | null =
-    byTournament.get(primaryTournament.id) ?? null;
-
-  if (!selectedList && primaryOrganizer) {
-    for (const list of byTournament.values()) {
-      const sample = list[0];
-      if (
-        sample &&
-        (sample.tournament.organizer ?? "").toLowerCase() === primaryOrganizer
-      ) {
-        selectedList = list;
-        break;
-      }
-    }
-  }
-
-  // If the current tournament has not entered Playoffs yet, do not force unrelated/group matches
-  if (!selectedList || selectedList.length === 0) {
-    return null;
-  }
-
   const qfMatches: MatchWithRelations[] = [];
   const sfMatches: MatchWithRelations[] = [];
   let gfMatch: MatchWithRelations | null = null;
 
-  for (const m of selectedList) {
+  for (const m of classifiedPlayoffs) {
     const kind = classifyPlayoffsMatch(m);
     if (kind === "grand_final" && !gfMatch) {
       gfMatch = m;
@@ -670,14 +605,14 @@ function buildPlayoffsBracketFromMatches(
     return null;
   }
 
-  const quarterfinals: PlayoffsSlot[] = (["QF1", "QF2", "QF3", "QF4"] as const).map(
-    (slotId, idx) => ({
-      slot_id: slotId,
-      round: "quarterfinals",
-      label: `Tứ kết ${idx + 1}`,
-      match: qfMatches[idx] ?? null,
-    }),
-  );
+  const quarterfinals: PlayoffsSlot[] = (
+    ["QF1", "QF2", "QF3", "QF4"] as const
+  ).map((slotId, idx) => ({
+    slot_id: slotId,
+    round: "quarterfinals",
+    label: `Tứ kết ${idx + 1}`,
+    match: qfMatches[idx] ?? null,
+  }));
 
   const semifinals: PlayoffsSlot[] = [
     {
@@ -721,68 +656,347 @@ function buildPlayoffsBracketFromMatches(
   }
 
   return {
-    tournament: selectedList[0]!.tournament,
-    bracket: {
-      quarterfinals,
-      semifinals,
-      grand_final: grandFinal,
-      champion_team: championTeam,
-    },
+    quarterfinals,
+    semifinals,
+    grand_final: grandFinal,
+    champion_team: championTeam,
+  };
+}
+
+function deriveStageBadge(
+  tournament: Tournament,
+  hasSwiss: boolean,
+  hasPlayoffs: boolean,
+): string | null {
+  const combined = `${tournament.name} ${tournament.current_stage ?? ""}`;
+  const stageMatch = combined.match(/\b(Stage\s*\d+|Opening|Elimination|Playoffs?)\b/i);
+  if (stageMatch) {
+    const raw = stageMatch[1]!;
+    if (/playoffs?/i.test(raw)) return "Playoffs";
+    if (/opening/i.test(raw)) return "Opening";
+    if (/elimination/i.test(raw)) return "Elimination";
+    return raw.replace(/\s+/g, " ");
+  }
+  if (hasPlayoffs && !hasSwiss) return "Playoffs";
+  if (hasSwiss && hasPlayoffs) return "Swiss & Playoffs";
+  if (hasSwiss) return "Swiss";
+  return null;
+}
+
+function buildStandingsHubFromMatches(
+  matches: MatchWithRelations[],
+  primaryTournament: Tournament,
+): { stages: StandingsStageView[]; defaultStageId: string } {
+  const grouped = new Map<
+    string,
+    { tournament: Tournament; matches: MatchWithRelations[]; latestMs: number }
+  >();
+
+  for (const m of matches) {
+    if (m.status === "canceled" || m.stage === "showmatch") continue;
+    const ms = Date.parse(m.scheduled_at) || 0;
+    const existing = grouped.get(m.tournament_id);
+    if (existing) {
+      existing.matches.push(m);
+      if (ms > existing.latestMs) existing.latestMs = ms;
+    } else {
+      grouped.set(m.tournament_id, {
+        tournament: m.tournament,
+        matches: [m],
+        latestMs: ms,
+      });
+    }
+  }
+
+  interface RankedStage {
+    view: StandingsStageView;
+    latestMs: number;
+    statusRank: number;
+  }
+
+  const rankedStages: RankedStage[] = [];
+
+  const getTournamentStatusRank = (status: Tournament["status"]): number => {
+    if (status === "ongoing") return 0;
+    if (status === "upcoming") return 1;
+    return 2;
+  };
+
+  for (const { tournament, matches: tMatches, latestMs } of grouped.values()) {
+    const openingMatches = tMatches.filter((m) => m.stage === "opening");
+    const eliminationMatches = tMatches.filter((m) => m.stage === "elimination");
+    const playoffsMatches = tMatches.filter(
+      (m) => isGenuinePlayoffsMatch(m) && classifyPlayoffsMatch(m) !== null,
+    );
+    const otherSwissMatches = tMatches.filter(
+      (m) => m.stage === "other" && !isGenuinePlayoffsMatch(m),
+    );
+    const statusRank = getTournamentStatusRank(tournament.status);
+
+    // Case A: Single tournament row containing multiple Swiss stages (Opening + Elimination)
+    if (openingMatches.length > 0 && eliminationMatches.length > 0) {
+      const openingStandings =
+        buildSwissStandingsFromScopedMatches(openingMatches);
+      const elimStandings =
+        buildSwissStandingsFromScopedMatches(eliminationMatches);
+      const playoffsBracket =
+        buildPlayoffsBracketForScopedMatches(playoffsMatches);
+
+      if (elimStandings.length > 0) {
+        const elimLatest = Math.max(
+          ...eliminationMatches.map((m) => Date.parse(m.scheduled_at) || 0),
+        );
+        rankedStages.push({
+          latestMs: elimLatest,
+          statusRank,
+          view: {
+            id: `${tournament.id}:elimination`,
+            label: `${tournament.name} — Elimination Stage`,
+            short_label: `${tournament.short_name} · Elimination`,
+            stage_badge: "Elimination",
+            tournament: {
+              ...tournament,
+              current_stage: "Elimination Stage (Swiss)",
+            },
+            swiss_standings: elimStandings,
+            playoffs_bracket: playoffsBracket,
+            match_count: eliminationMatches.length,
+            has_live: eliminationMatches.some((m) => m.status === "live"),
+            has_swiss: true,
+            has_playoffs: playoffsBracket !== null,
+            default_tab: "swiss",
+          },
+        });
+      }
+
+      if (openingStandings.length > 0) {
+        const openingLatest = Math.max(
+          ...openingMatches.map((m) => Date.parse(m.scheduled_at) || 0),
+        );
+        rankedStages.push({
+          latestMs: openingLatest,
+          statusRank,
+          view: {
+            id: `${tournament.id}:opening`,
+            label: `${tournament.name} — Opening Stage`,
+            short_label: `${tournament.short_name} · Opening`,
+            stage_badge: "Opening",
+            tournament: {
+              ...tournament,
+              current_stage: "Opening Stage (Swiss)",
+            },
+            swiss_standings: openingStandings,
+            playoffs_bracket: null,
+            match_count: openingMatches.length,
+            has_live: openingMatches.some((m) => m.status === "live"),
+            has_swiss: true,
+            has_playoffs: false,
+            default_tab: "swiss",
+          },
+        });
+      }
+
+      if (playoffsBracket) {
+        const poLatest = Math.max(
+          ...playoffsMatches.map((m) => Date.parse(m.scheduled_at) || 0),
+        );
+        rankedStages.push({
+          latestMs: poLatest,
+          statusRank,
+          view: {
+            id: `${tournament.id}:playoffs`,
+            label: `${tournament.name} — Playoffs`,
+            short_label: `${tournament.short_name} · Playoffs`,
+            stage_badge: "Playoffs",
+            tournament: {
+              ...tournament,
+              current_stage: "Playoffs",
+            },
+            swiss_standings: [],
+            playoffs_bracket: playoffsBracket,
+            match_count: playoffsMatches.length,
+            has_live: playoffsMatches.some((m) => m.status === "live"),
+            has_swiss: false,
+            has_playoffs: true,
+            default_tab: "playoffs",
+          },
+        });
+      }
+      continue;
+    }
+
+    // Case B: Each stage/tournament is its own tournament row (e.g. Stage 1, Stage 2, Stage 3, Playoffs, BLAST Rivals)
+    const swissMatches =
+      eliminationMatches.length > 0
+        ? eliminationMatches
+        : openingMatches.length > 0
+          ? openingMatches
+          : playoffsMatches.length === 0
+            ? otherSwissMatches
+            : [];
+
+    const swissStandings = buildSwissStandingsFromScopedMatches(swissMatches);
+    const playoffsBracket = buildPlayoffsBracketForScopedMatches(tMatches);
+
+    if (swissStandings.length === 0 && !playoffsBracket) {
+      continue;
+    }
+
+    const hasSwiss = swissStandings.length > 0;
+    const hasPlayoffs = playoffsBracket !== null;
+
+    rankedStages.push({
+      latestMs,
+      statusRank,
+      view: {
+        id: tournament.id,
+        label: tournament.name,
+        short_label: tournament.short_name || tournament.name,
+        stage_badge: deriveStageBadge(tournament, hasSwiss, hasPlayoffs),
+        tournament,
+        swiss_standings: swissStandings,
+        playoffs_bracket: playoffsBracket,
+        match_count: tMatches.length,
+        has_live: tMatches.some((m) => m.status === "live"),
+        has_swiss: hasSwiss,
+        has_playoffs: hasPlayoffs,
+        default_tab: hasPlayoffs && !hasSwiss ? "playoffs" : "swiss",
+      },
+    });
+  }
+
+  rankedStages.sort((a, b) => {
+    if (a.view.has_live !== b.view.has_live) {
+      return a.view.has_live ? -1 : 1;
+    }
+    if (a.statusRank !== b.statusRank) {
+      return a.statusRank - b.statusRank;
+    }
+    return b.latestMs - a.latestMs;
+  });
+
+  const stages = rankedStages.map((r) => r.view);
+  const liveStage = stages.find((s) => s.has_live);
+  const primaryStage = stages.find(
+    (s) => s.tournament.id === primaryTournament.id,
+  );
+  const defaultStageId =
+    liveStage?.id ?? primaryStage?.id ?? stages[0]?.id ?? "";
+
+  return { stages, defaultStageId };
+}
+
+function createMockStandingsHub(): StandingsHubDataset {
+  const mockStage: StandingsStageView = {
+    id: MOCK_TOURNAMENT.id,
+    label: `${MOCK_TOURNAMENT.name} — ${MOCK_TOURNAMENT.current_stage ?? "Stage 3"}`,
+    short_label: MOCK_TOURNAMENT.short_name,
+    stage_badge: "Stage 3",
+    tournament: MOCK_TOURNAMENT,
+    swiss_standings: [...MOCK_SWISS_STANDINGS],
+    playoffs_bracket: MOCK_PLAYOFFS_BRACKET,
+    match_count: HYDRATED_MATCHES.length,
+    has_live: HYDRATED_MATCHES.some((m) => m.status === "live"),
+    has_swiss: true,
+    has_playoffs: true,
+    default_tab: "swiss",
+  };
+  return {
+    stages: [mockStage],
+    default_stage_id: mockStage.id,
+    source: "mock",
   };
 }
 
 /**
- * Fetches Playoffs bracket (4 Quarterfinals, 2 Semifinals, 1 Grand Final)
- * from Redis cache -> Supabase genuine Playoffs matches -> clearly-labeled Mock fallback.
+ * Fetches all tournament/stage-scoped Swiss standings & Playoffs brackets from
+ * Redis cache -> Supabase -> Mock Data fallback.
  */
-export const getPlayoffsBracket = cache(async (): Promise<PlayoffsDataset> => {
-  const cached = await cacheGet<PlayoffsDataset>(CACHE_KEYS.playoffs);
-  if (cached && cached.bracket.quarterfinals.length === 4) {
-    return { ...cached, source: "cache" };
-  }
+export const getStandingsHub = cache(
+  async (): Promise<StandingsHubDataset> => {
+    const cached = await cacheGet<StandingsHubDataset>(STANDINGS_HUB_CACHE_KEY);
+    if (cached && cached.stages.length > 0) {
+      return { ...cached, source: "cache" };
+    }
 
-  const dataset = await getMatches();
-  if (dataset.source === "mock") {
+    const dataset = await getMatches();
+    if (dataset.source === "mock") {
+      return createMockStandingsHub();
+    }
+
+    const { stages, defaultStageId } = buildStandingsHubFromMatches(
+      dataset.matches,
+      dataset.tournament,
+    );
+
+    if (stages.length === 0) {
+      return createMockStandingsHub();
+    }
+
+    const result: StandingsHubDataset = {
+      stages,
+      default_stage_id: defaultStageId,
+      source: "supabase",
+    };
+
+    const hasLive = stages.some((s) => s.has_live);
+    await cacheSet(
+      STANDINGS_HUB_CACHE_KEY,
+      result,
+      hasLive ? CACHE_TTL_SECONDS.liveMatches : CACHE_TTL_SECONDS.standings,
+    );
+
+    return result;
+  },
+);
+
+/**
+ * Fetches Swiss standings for the primary/default Swiss stage (never mixes stages).
+ */
+export const getStandings = cache(async (): Promise<StandingsDataset> => {
+  const hub = await getStandingsHub();
+  const preferred =
+    hub.stages.find((s) => s.id === hub.default_stage_id && s.has_swiss) ??
+    hub.stages.find((s) => s.has_swiss);
+
+  if (!preferred) {
     return {
       tournament: MOCK_TOURNAMENT,
-      bracket: MOCK_PLAYOFFS_BRACKET,
+      standings: [...MOCK_SWISS_STANDINGS],
       source: "mock",
     };
   }
 
-  const computed = buildPlayoffsBracketFromMatches(
-    dataset.matches,
-    dataset.tournament,
-  );
-  if (!computed) {
+  return {
+    tournament: preferred.tournament,
+    standings: preferred.swiss_standings,
+    source: hub.source,
+  };
+});
+
+/**
+ * Fetches Playoffs bracket for the active tournament/stage with genuine Playoffs matches.
+ */
+export const getPlayoffsBracket = cache(async (): Promise<PlayoffsDataset> => {
+  const hub = await getStandingsHub();
+  const preferred =
+    hub.stages.find((s) => s.id === hub.default_stage_id && s.playoffs_bracket) ??
+    hub.stages.find((s) => s.playoffs_bracket !== null);
+
+  if (!preferred || !preferred.playoffs_bracket) {
     return {
       tournament: {
-        ...dataset.tournament,
-        name: `${dataset.tournament.short_name} — Chưa vào vòng Playoffs (Nhánh minh họa)`,
-        current_stage: "Nhánh Playoffs minh họa (giải hiện tại chưa mở Playoffs)",
+        ...MOCK_TOURNAMENT,
+        current_stage: "Playoffs",
       },
       bracket: MOCK_PLAYOFFS_BRACKET,
       source: "mock",
     };
   }
 
-  const result: PlayoffsDataset = {
-    tournament: computed.tournament,
-    bracket: computed.bracket,
-    source: "supabase",
+  return {
+    tournament: preferred.tournament,
+    bracket: preferred.playoffs_bracket,
+    source: hub.source,
   };
-
-  const allSlots = [
-    ...computed.bracket.quarterfinals,
-    ...computed.bracket.semifinals,
-    computed.bracket.grand_final,
-  ];
-  const hasLive = allSlots.some((s) => s.match?.status === "live");
-
-  await cacheSet(
-    CACHE_KEYS.playoffs,
-    result,
-    hasLive ? CACHE_TTL_SECONDS.liveMatches : CACHE_TTL_SECONDS.standings,
-  );
-  return result;
 });

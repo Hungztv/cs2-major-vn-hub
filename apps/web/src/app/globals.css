@@ -1,18 +1,44 @@
 @import "tailwindcss";
 
-:root {
-  --bg-primary: #0f1115;
-  --bg-surface: #181b22;
-  --bg-elevated: #202531;
-  --border-subtle: #2a303d;
-  --text-primary: #f3f4f6;
-  --text-secondary: #9ca3af;
-  --text-muted: #6b7280;
-  --cs2-ct: #4a90e2;
-  --cs2-t: #e6a23c;
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-primary: #0b0e14;
+  --bg-surface: #151a24;
+  --bg-elevated: #1f2737;
+  --border-subtle: #2b3548;
+  --border-strong: #3f4e6b;
+  --text-primary: #f8fafc;
+  --text-secondary: #a8b3c7;
+  --text-muted: #76839b;
+  --cs2-ct: #4f9cf9;
+  --cs2-t: #f0ad4e;
+  --cs2-t-fg: #0b0e14;
   --status-live: #ef4444;
   --status-qualified: #22c55e;
+  --status-eliminated: #f87171;
+  --grid-line: rgba(59, 72, 99, 0.28);
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --bg-primary: #f8fafc;
+  --bg-surface: #ffffff;
+  --bg-elevated: #f1f5f9;
+  --border-subtle: #e2e8f0;
+  --border-strong: #cbd5e1;
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --cs2-ct: #2563eb;
+  --cs2-t: #b45309;
+  --cs2-t-fg: #ffffff;
+  --status-live: #dc2626;
+  --status-qualified: #15803d;
   --status-eliminated: #dc2626;
+  --grid-line: rgba(148, 163, 184, 0.22);
+  --card-shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
 @theme inline {
@@ -20,11 +46,13 @@
   --color-bg-surface: var(--bg-surface);
   --color-bg-elevated: var(--bg-elevated);
   --color-border-subtle: var(--border-subtle);
+  --color-border-strong: var(--border-strong);
   --color-text-primary: var(--text-primary);
   --color-text-secondary: var(--text-secondary);
   --color-text-muted: var(--text-muted);
   --color-cs2-ct: var(--cs2-ct);
   --color-cs2-t: var(--cs2-t);
+  --color-cs2-t-fg: var(--cs2-t-fg);
   --color-status-live: var(--status-live);
   --color-status-qualified: var(--status-qualified);
   --color-status-eliminated: var(--status-eliminated);
@@ -34,7 +62,6 @@
 }
 
 html {
-  color-scheme: dark;
   background-color: var(--bg-primary);
   color: var(--text-primary);
 }
@@ -46,6 +73,9 @@ body {
   min-height: 100dvh;
   overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
+  transition:
+    background-color 150ms ease,
+    color 150ms ease;
 }
 
 /* Focus visibility for keyboard users */
@@ -57,12 +87,17 @@ body {
 /* Subtle tactical grid backdrop for header / hero banners */
 .cs2-tactical-grid {
   background-image:
-    linear-gradient(to right, rgba(42, 48, 61, 0.28) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(42, 48, 61, 0.28) 1px, transparent 1px);
+    linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
   background-size: 28px 28px;
 }
 
-/* Custom sleek dark scrollbar */
+/* Subtle surface elevation shadow that adapts to Light/Dark theme */
+.cs2-card-shadow {
+  box-shadow: var(--card-shadow);
+}
+
+/* Custom themed scrollbar */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
@@ -75,7 +110,7 @@ body {
   border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #3a4254;
+  background: var(--border-strong);
 }
 
 @keyframes live-beacon {

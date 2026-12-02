@@ -188,7 +188,7 @@ export function PlayoffsBracketClient({
           <button
             type="button"
             onClick={() => toggleLocalReveal(PLAYOFFS_ALL_REVEAL_KEY)}
-            className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-2 rounded-md border border-cs2-t bg-cs2-t/20 px-4 text-xs font-bold text-cs2-t transition-colors hover:bg-cs2-t hover:text-bg-primary sm:min-h-[40px]"
+            className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-2 rounded-md border border-cs2-t bg-cs2-t/20 px-4 text-xs font-bold text-cs2-t transition-colors hover:bg-cs2-t hover:text-cs2-t-fg sm:min-h-[40px]"
           >
             {hideFullBracket ? (
               <>
@@ -522,10 +522,10 @@ function BracketMatchCard({
   const vnTime = match ? formatVnMatchSchedule(match.scheduled_at) : null;
 
   const containerClass = isGrandFinal
-    ? "border-cs2-t/55 bg-bg-surface ring-1 ring-cs2-t/20"
+    ? "border-cs2-t/55 bg-bg-surface ring-1 ring-cs2-t/20 cs2-card-shadow"
     : isLive
-      ? "border-status-live/55 bg-bg-surface"
-      : "border-border-subtle bg-bg-surface hover:border-[#3a4254]";
+      ? "border-status-live/55 bg-bg-surface cs2-card-shadow"
+      : "border-border-subtle bg-bg-surface hover:border-border-strong cs2-card-shadow";
 
   const bodyContent = (
     <div className="divide-y divide-border-subtle/70">

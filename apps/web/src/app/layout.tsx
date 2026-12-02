@@ -3,8 +3,11 @@ import { Be_Vietnam_Pro, JetBrains_Mono } from "next/font/google";
 import { Footer } from "@/components/Footer";
 import { Navbar } from "@/components/Navbar";
 import { SpoilerFreeProvider } from "@/hooks/useSpoilerFree";
+import { THEME_STORAGE_KEY } from "@/hooks/useTheme";
 import { getMatches } from "@/lib/data-service";
 import "./globals.css";
+
+const THEME_INIT_SCRIPT = `(function(){try{var k=${JSON.stringify(THEME_STORAGE_KEY)};var t=localStorage.getItem(k);var m=t==="light"||t==="dark"?t:"dark";var r=document.documentElement;r.setAttribute("data-theme",m);r.classList.toggle("dark",m==="dark");}catch(e){}})();`;
 
 const beVietnamPro = Be_Vietnam_Pro({
   subsets: ["latin", "vietnamese"],
@@ -38,9 +41,13 @@ export default async function RootLayout({
   return (
     <html
       lang="vi"
+      data-theme="dark"
       suppressHydrationWarning
       className={`dark ${beVietnamPro.variable} ${jetbrainsMono.variable}`}
     >
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+      </head>
       <body
         suppressHydrationWarning
         className="flex min-h-dvh flex-col bg-bg-primary text-text-primary antialiased"

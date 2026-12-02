@@ -19,16 +19,21 @@ interface MatchCardProps {
 
 function getStakesStyle(roundLabel: string | null): string {
   if (!roundLabel) {
-    return "border-border-subtle bg-bg-elevated/60 text-text-secondary";
+    return "border-border-subtle bg-bg-elevated/70 text-text-secondary";
   }
   const lower = roundLabel.toLowerCase();
-  if (lower.includes("sinh tử")) {
-    return "border-status-eliminated/40 bg-status-eliminated/12 text-red-300";
+  if (lower.includes("sinh tử") || lower.includes("elimination")) {
+    return "border-status-eliminated/35 bg-status-eliminated/12 text-status-eliminated";
   }
-  if (lower.includes("đi tiếp") || lower.includes("3-0")) {
-    return "border-status-qualified/40 bg-status-qualified/12 text-emerald-300";
+  if (
+    lower.includes("đi tiếp") ||
+    lower.includes("3-0") ||
+    lower.includes("chung kết") ||
+    lower.includes("grand final")
+  ) {
+    return "border-status-qualified/35 bg-status-qualified/12 text-status-qualified";
   }
-  return "border-border-subtle bg-bg-elevated/60 text-text-secondary";
+  return "border-border-subtle bg-bg-elevated/70 text-text-secondary";
 }
 
 export function MatchCard({ match, nowMs }: MatchCardProps) {
@@ -65,6 +70,19 @@ export function MatchCard({ match, nowMs }: MatchCardProps) {
       )
     : 0;
 
+  const tournamentLabel = match.tournament.short_name || match.tournament.name;
+  const stageContext = match.round_label
+    ? match.round_label
+    : match.swiss_record
+      ? `Swiss ${match.swiss_record}`
+      : match.stage === "playoffs"
+        ? "Playoffs"
+        : match.stage === "elimination"
+          ? "Vòng Swiss"
+          : match.stage === "opening"
+            ? "Opening Stage"
+            : null;
+
   const leftRailClass = isLive
     ? "border-l-[3px] border-l-status-live"
     : match.is_featured && isScheduled
@@ -73,56 +91,52 @@ export function MatchCard({ match, nowMs }: MatchCardProps) {
 
   return (
     <article
-      className={`rounded-lg border border-border-subtle bg-bg-surface transition-colors hover:border-[#394254] ${leftRailClass}`}
+      className={`cs2-card-shadow overflow-hidden rounded-xl border border-border-subtle bg-bg-surface transition-colors hover:border-border-strong ${leftRailClass}`}
     >
-      {/* Top Meta Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle/80 px-3.5 py-2.5 sm:px-4">
-        <div className="flex flex-wrap items-center gap-2">
+      {/* Top Meta Strip: Tournament + Round + BOx | Live / BLV VN */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle/80 bg-bg-elevated/35 px-3.5 py-2 sm:px-4">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">
           {isLive ? (
-            <span className="inline-flex items-center gap-1.5 rounded bg-status-live/15 px-2 py-0.5 font-mono text-xs font-bold text-status-live">
+            <span className="inline-flex shrink-0 items-center gap-1.5 rounded bg-status-live/15 px-2 py-0.5 font-mono text-[11px] font-bold text-status-live">
               <span className="animate-live-beacon h-2 w-2 rounded-full bg-status-live" />
               LIVE
             </span>
-          ) : isScheduled ? (
-            <span className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-text-primary tabular-nums">
-              <Clock className="h-3.5 w-3.5 text-cs2-t" aria-hidden="true" />
-              <span>{vnTimeLabel}</span>
-              <span className="text-[10px] font-normal text-text-muted">
-                GMT+7
-              </span>
-            </span>
-          ) : (
-            <span className="font-mono text-xs text-text-secondary tabular-nums">
-              Kết thúc · {vnTimeLabel}
-            </span>
-          )}
-
-          {countdown ? (
-            <span className="rounded bg-cs2-t/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-cs2-t tabular-nums">
-              {countdown}
-            </span>
           ) : null}
 
-          <span className="rounded border border-border-subtle bg-bg-primary px-1.5 py-0.5 font-mono text-[11px] font-semibold text-text-secondary">
-            BO{match.best_of}
+          <span className="max-w-[200px] truncate text-xs font-bold text-text-primary sm:max-w-none">
+            {tournamentLabel}
           </span>
 
-          {match.swiss_record ? (
-            <span className="rounded border border-border-subtle bg-bg-primary px-1.5 py-0.5 font-mono text-[11px] font-medium text-text-secondary tabular-nums">
-              Nhánh {match.swiss_record}
+          {stageContext ? (
+            <>
+              <span className="text-text-muted" aria-hidden="true">
+                ·
+              </span>
+              <span
+                className={`rounded border px-1.5 py-0.5 text-[11px] font-semibold ${getStakesStyle(stageContext)}`}
+              >
+                {stageContext}
+              </span>
+            </>
+          ) : null}
+
+          {match.swiss_record && match.round_label ? (
+            <span className="hidden rounded border border-border-subtle bg-bg-primary px-1.5 py-0.5 font-mono text-[10px] font-semibold text-text-secondary tabular-nums sm:inline">
+              {match.swiss_record}
             </span>
           ) : null}
 
-          {match.round_label ? (
-            <span
-              className={`rounded border px-2 py-0.5 text-[11px] font-semibold ${getStakesStyle(match.round_label)}`}
-            >
-              {match.round_label}
-            </span>
-          ) : null}
+          <span className="rounded border border-border-subtle bg-bg-primary px-1.5 py-0.5 font-mono text-[11px] font-bold text-text-secondary">
+            BO{match.best_of}
+          </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
+          {isFinished ? (
+            <span className="font-mono text-[11px] text-text-muted tabular-nums">
+              {vnTimeLabel}
+            </span>
+          ) : null}
           {vnLiveStreams.length > 0 ? (
             <span className="inline-flex items-center gap-1 rounded bg-cs2-ct/15 px-2 py-0.5 text-[11px] font-semibold text-cs2-ct">
               <Tv className="h-3 w-3" aria-hidden="true" />
@@ -131,21 +145,21 @@ export function MatchCard({ match, nowMs }: MatchCardProps) {
           ) : null}
           {totalLiveViewers > 0 ? (
             <span className="hidden font-mono text-[11px] text-text-muted tabular-nums sm:inline">
-              {formatViewerCount(totalLiveViewers)} đang xem
+              {formatViewerCount(totalLiveViewers)} xem
             </span>
           ) : null}
         </div>
       </div>
 
-      {/* Main Scoreboard Body */}
-      <div className="px-3.5 py-4 sm:px-4">
-        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-4">
+      {/* Main 1-Second Scannable Scoreboard Core */}
+      <div className="px-3.5 py-3.5 sm:px-5 sm:py-4">
+        <div className="grid grid-cols-[1fr_minmax(96px,auto)_1fr] items-center gap-2.5 sm:gap-5">
           {/* Team A */}
-          <div className="flex min-w-0 items-center justify-end gap-2.5 text-right sm:gap-3">
+          <div className="flex min-w-0 items-center justify-end gap-2.5 text-right sm:gap-3.5">
             <div className="min-w-0">
               <p
-                className={`truncate text-sm font-bold sm:text-base ${
-                  teamBWon ? "text-text-secondary" : "text-text-primary"
+                className={`truncate text-sm font-extrabold sm:text-base ${
+                  teamBWon ? "text-text-muted" : "text-text-primary"
                 }`}
               >
                 <span className="sm:hidden">
@@ -155,20 +169,20 @@ export function MatchCard({ match, nowMs }: MatchCardProps) {
                   {match.team_a?.name ?? "Chưa xác định"}
                 </span>
               </p>
-              <p className="hidden text-xs text-text-muted sm:block">
+              <p className="hidden font-mono text-[11px] font-medium text-text-muted sm:block">
                 {match.team_a?.acronym ?? "TBD"}
               </p>
             </div>
             <TeamLogo team={match.team_a} size="md" />
           </div>
 
-          {/* Center Score / VS Column */}
-          <div className="flex flex-col items-center justify-center px-1 sm:px-3">
+          {/* Center Score / Kickoff Column */}
+          <div className="flex flex-col items-center justify-center text-center">
             {hasScore ? (
               hideResult ? (
-                <div className="flex flex-col items-center gap-1.5">
+                <div className="flex flex-col items-center gap-1">
                   <div
-                    className="flex items-center gap-2 rounded-md border border-border-subtle bg-bg-primary px-3 py-1.5 font-mono text-base font-bold text-text-muted select-none sm:text-lg"
+                    className="flex items-center gap-2 rounded-lg border border-border-subtle bg-bg-primary px-3 py-1.5 font-mono text-base font-bold text-text-muted select-none sm:text-lg"
                     aria-label="Tỷ số đang được ẩn bởi Chống Spoiler"
                   >
                     <span className="blur-[5px]">0</span>
@@ -178,15 +192,21 @@ export function MatchCard({ match, nowMs }: MatchCardProps) {
                   <button
                     type="button"
                     onClick={() => toggleLocalReveal(match.id)}
-                    className="inline-flex min-h-[32px] cursor-pointer items-center gap-1 rounded px-2 text-[11px] font-medium text-cs2-t transition-colors hover:bg-cs2-t/15"
+                    className="inline-flex min-h-[28px] cursor-pointer items-center gap-1 rounded px-2 text-[11px] font-semibold text-cs2-t transition-colors hover:bg-cs2-t/15"
                   >
-                    <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                    <Eye className="h-3 w-3" aria-hidden="true" />
                     <span>Hiện tỷ số</span>
                   </button>
                 </div>
               ) : (
                 <div className="flex flex-col items-center gap-1">
-                  <div className="flex items-center gap-2 rounded-md border border-border-subtle bg-bg-primary px-3 py-1 font-mono text-lg font-bold tabular-nums sm:px-3.5 sm:text-xl">
+                  <div
+                    className={`flex items-center gap-2 rounded-lg border px-3.5 py-1 font-mono text-lg font-extrabold tabular-nums sm:px-4 sm:text-xl ${
+                      isLive
+                        ? "border-status-live/45 bg-status-live/10"
+                        : "border-border-subtle bg-bg-primary"
+                    }`}
+                  >
                     <span
                       className={
                         teamAWon
@@ -215,7 +235,7 @@ export function MatchCard({ match, nowMs }: MatchCardProps) {
                     <button
                       type="button"
                       onClick={() => toggleLocalReveal(match.id)}
-                      className="inline-flex min-h-[28px] cursor-pointer items-center gap-1 rounded px-2 text-[11px] text-text-muted hover:text-text-secondary"
+                      className="inline-flex min-h-[24px] cursor-pointer items-center gap-1 rounded px-1.5 text-[11px] text-text-muted hover:text-text-primary"
                     >
                       <EyeOff className="h-3 w-3" aria-hidden="true" />
                       <span>Ẩn lại</span>
@@ -224,19 +244,34 @@ export function MatchCard({ match, nowMs }: MatchCardProps) {
                 </div>
               )
             ) : (
-              <span className="rounded-md border border-border-subtle bg-bg-primary px-3 py-1.5 font-mono text-xs font-bold tracking-wider text-text-secondary">
-                VS
-              </span>
+              <div className="flex flex-col items-center gap-1">
+                <div className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-bg-primary px-2.5 py-1 font-mono text-xs font-bold text-text-primary tabular-nums sm:px-3 sm:text-sm">
+                  <Clock
+                    className="h-3.5 w-3.5 shrink-0 text-cs2-t"
+                    aria-hidden="true"
+                  />
+                  <span>{vnTimeLabel}</span>
+                </div>
+                {countdown ? (
+                  <span className="rounded bg-cs2-t/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-cs2-t tabular-nums">
+                    {countdown}
+                  </span>
+                ) : (
+                  <span className="font-mono text-[10px] font-semibold tracking-wider text-text-muted">
+                    GMT+7
+                  </span>
+                )}
+              </div>
             )}
           </div>
 
           {/* Team B */}
-          <div className="flex min-w-0 items-center justify-start gap-2.5 text-left sm:gap-3">
+          <div className="flex min-w-0 items-center justify-start gap-2.5 text-left sm:gap-3.5">
             <TeamLogo team={match.team_b} size="md" />
             <div className="min-w-0">
               <p
-                className={`truncate text-sm font-bold sm:text-base ${
-                  teamAWon ? "text-text-secondary" : "text-text-primary"
+                className={`truncate text-sm font-extrabold sm:text-base ${
+                  teamAWon ? "text-text-muted" : "text-text-primary"
                 }`}
               >
                 <span className="sm:hidden">
@@ -246,7 +281,7 @@ export function MatchCard({ match, nowMs }: MatchCardProps) {
                   {match.team_b?.name ?? "Chưa xác định"}
                 </span>
               </p>
-              <p className="hidden text-xs text-text-muted sm:block">
+              <p className="hidden font-mono text-[11px] font-medium text-text-muted sm:block">
                 {match.team_b?.acronym ?? "TBD"}
               </p>
             </div>
@@ -254,15 +289,14 @@ export function MatchCard({ match, nowMs }: MatchCardProps) {
         </div>
       </div>
 
-      {/* Bottom Action & Map Scores Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-border-subtle/80 bg-bg-primary/40 px-3.5 py-2.5 sm:px-4">
-        {/* Map chips */}
+      {/* Slim Bottom Strip: Map Chips + Watch CTA */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle/80 bg-bg-primary/45 px-3.5 py-2 sm:px-4">
         <div className="flex flex-wrap items-center gap-1.5">
           {match.map_scores.length > 0 ? (
             hideResult ? (
-              <span className="inline-flex items-center gap-1.5 rounded border border-border-subtle bg-bg-surface px-2.5 py-1 text-xs text-text-muted select-none">
-                <EyeOff className="h-3.5 w-3.5 text-cs2-t" aria-hidden="true" />
-                <span>Đã ẩn chi tiết {match.map_scores.length} map</span>
+              <span className="inline-flex items-center gap-1.5 rounded border border-border-subtle bg-bg-surface px-2 py-0.5 text-xs text-text-muted select-none">
+                <EyeOff className="h-3 w-3 text-cs2-t" aria-hidden="true" />
+                <span>Đã ẩn {match.map_scores.length} map</span>
               </span>
             ) : (
               match.map_scores.map((m) => (
@@ -270,7 +304,7 @@ export function MatchCard({ match, nowMs }: MatchCardProps) {
                   key={m.map_number}
                   className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 font-mono text-[11px] tabular-nums ${
                     m.status === "live"
-                      ? "border-status-live/50 bg-status-live/10 text-text-primary"
+                      ? "border-status-live/45 bg-status-live/10 text-text-primary"
                       : "border-border-subtle bg-bg-surface text-text-secondary"
                   }`}
                 >
@@ -280,7 +314,7 @@ export function MatchCard({ match, nowMs }: MatchCardProps) {
                   {m.status === "scheduled" ? (
                     <span className="text-text-muted">—</span>
                   ) : (
-                    <span className="font-semibold text-text-primary">
+                    <span className="font-bold text-text-primary">
                       {m.team_a_rounds}-{m.team_b_rounds}
                     </span>
                   )}
@@ -290,21 +324,20 @@ export function MatchCard({ match, nowMs }: MatchCardProps) {
           ) : (
             <span className="text-xs text-text-muted">
               {isScheduled
-                ? "Chưa công bố map thi đấu (veto trước giờ đấu)"
+                ? "Veto map công bố trước giờ đấu"
                 : "Chi tiết map đang cập nhật"}
             </span>
           )}
         </div>
 
-        {/* Watch CTA */}
         <Link
           href={`/matches/${match.id}`}
-          className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-md px-4 text-xs font-bold transition-colors sm:min-h-[38px] sm:text-sm ${
+          className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg px-3.5 text-xs font-bold transition-colors sm:text-sm ${
             isLive
-              ? "bg-cs2-t text-bg-primary hover:bg-[#f0b454]"
+              ? "bg-cs2-t text-cs2-t-fg hover:opacity-90"
               : isScheduled
-                ? "border border-cs2-ct/50 bg-cs2-ct/15 text-cs2-ct hover:bg-cs2-ct/25"
-                : "border border-border-subtle bg-bg-elevated text-text-primary hover:border-text-muted"
+                ? "border border-cs2-ct/45 bg-cs2-ct/12 text-cs2-ct hover:bg-cs2-ct/20"
+                : "border border-border-subtle bg-bg-elevated text-text-primary hover:border-border-strong"
           }`}
         >
           {isFinished ? (

@@ -2,12 +2,21 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { CalendarDays, Eye, EyeOff, Radio, Trophy } from "lucide-react";
+import {
+  CalendarDays,
+  Eye,
+  EyeOff,
+  Moon,
+  Radio,
+  Sun,
+  Trophy,
+} from "lucide-react";
 import { useSpoilerFree } from "@/hooks/useSpoilerFree";
+import { useTheme } from "@/hooks/useTheme";
 
 const NAV_ITEMS = [
   { href: "/", label: "Lịch đấu", icon: CalendarDays },
-  { href: "/standings", label: "Cục diện Swiss", icon: Trophy },
+  { href: "/standings", label: "Bảng Swiss & Playoffs", icon: Trophy },
 ] as const;
 
 interface NavbarProps {
@@ -17,6 +26,7 @@ interface NavbarProps {
 export function Navbar({ primaryLiveMatchId }: NavbarProps) {
   const pathname = usePathname();
   const { isSpoilerFree, toggleSpoilerFree } = useSpoilerFree();
+  const { isDark, toggleTheme } = useTheme();
 
   const isMatchesRoute = pathname === "/" || pathname.startsWith("/matches/");
   const isWatchRoute = pathname.startsWith("/matches/");
@@ -25,12 +35,12 @@ export function Navbar({ primaryLiveMatchId }: NavbarProps) {
   return (
     <>
       <header className="sticky top-0 z-40 border-b border-border-subtle bg-bg-primary/95 backdrop-blur-md">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4">
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-4 sm:gap-3">
           {/* Brand + Desktop Menu */}
-          <div className="flex items-center gap-6">
+          <div className="flex min-w-0 items-center gap-4 sm:gap-6">
             <Link
               href="/"
-              className="group flex min-h-[44px] items-center gap-2.5 focus-visible:rounded-md"
+              className="group flex min-h-[44px] shrink-0 items-center gap-2.5 focus-visible:rounded-md"
             >
               <span className="flex h-8 w-8 items-center justify-center rounded-md border border-cs2-t/40 bg-bg-surface text-cs2-t transition-colors group-hover:border-cs2-t">
                 <svg
@@ -91,39 +101,73 @@ export function Navbar({ primaryLiveMatchId }: NavbarProps) {
             </nav>
           </div>
 
-          {/* Global Spoiler-Free Toggle */}
-          <button
-            type="button"
-            role="switch"
-            aria-checked={isSpoilerFree}
-            onClick={toggleSpoilerFree}
-            className={`inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-md border px-3 text-xs font-semibold transition-colors sm:px-3.5 sm:text-sm ${
-              isSpoilerFree
-                ? "border-cs2-t bg-cs2-t/15 text-cs2-t"
-                : "border-border-subtle bg-bg-surface text-text-secondary hover:border-text-muted hover:text-text-primary"
-            }`}
-            title={
-              isSpoilerFree
-                ? "Đang bật Chống Spoiler — bấm để hiện tất cả tỷ số"
-                : "Bấm để ẩn toàn bộ tỷ số và kết quả"
-            }
-          >
-            {isSpoilerFree ? (
-              <EyeOff className="h-4 w-4 shrink-0" aria-hidden="true" />
-            ) : (
-              <Eye className="h-4 w-4 shrink-0" aria-hidden="true" />
-            )}
-            <span>Chống Spoiler</span>
-            <span
-              className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none ${
-                isSpoilerFree
-                  ? "bg-cs2-t text-bg-primary"
-                  : "bg-bg-elevated text-text-muted"
-              }`}
+          {/* Right Controls: Theme Toggle + Global Spoiler-Free Toggle */}
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={
+                isDark
+                  ? "Chuyển sang giao diện Sáng"
+                  : "Chuyển sang giao diện Tối"
+              }
+              title={
+                isDark
+                  ? "Đang dùng giao diện Tối — bấm để chuyển sang Sáng"
+                  : "Đang dùng giao diện Sáng — bấm để chuyển sang Tối"
+              }
+              className="inline-flex min-h-[40px] min-w-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-md border border-border-subtle bg-bg-surface px-2.5 text-xs font-semibold text-text-secondary transition-colors hover:border-border-strong hover:text-text-primary sm:min-h-[40px] sm:px-3"
             >
-              {isSpoilerFree ? "BẬT" : "TẮT"}
-            </span>
-          </button>
+              {isDark ? (
+                <Sun
+                  className="h-4 w-4 shrink-0 text-cs2-t"
+                  aria-hidden="true"
+                />
+              ) : (
+                <Moon
+                  className="h-4 w-4 shrink-0 text-cs2-ct"
+                  aria-hidden="true"
+                />
+              )}
+              <span className="hidden md:inline">
+                {isDark ? "Sáng" : "Tối"}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={isSpoilerFree}
+              onClick={toggleSpoilerFree}
+              className={`inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-md border px-2.5 text-xs font-semibold transition-colors sm:gap-2 sm:px-3.5 sm:text-sm ${
+                isSpoilerFree
+                  ? "border-cs2-t bg-cs2-t/15 text-cs2-t"
+                  : "border-border-subtle bg-bg-surface text-text-secondary hover:border-border-strong hover:text-text-primary"
+              }`}
+              title={
+                isSpoilerFree
+                  ? "Đang bật Chống Spoiler — bấm để hiện tất cả tỷ số"
+                  : "Bấm để ẩn toàn bộ tỷ số và kết quả"
+              }
+            >
+              {isSpoilerFree ? (
+                <EyeOff className="h-4 w-4 shrink-0" aria-hidden="true" />
+              ) : (
+                <Eye className="h-4 w-4 shrink-0" aria-hidden="true" />
+              )}
+              <span className="hidden sm:inline">Chống Spoiler</span>
+              <span className="sm:hidden">Spoiler</span>
+              <span
+                className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none ${
+                  isSpoilerFree
+                    ? "bg-cs2-t text-cs2-t-fg"
+                    : "bg-bg-elevated text-text-muted"
+                }`}
+              >
+                {isSpoilerFree ? "BẬT" : "TẮT"}
+              </span>
+            </button>
+          </div>
         </div>
       </header>
 
@@ -165,7 +209,7 @@ export function Navbar({ primaryLiveMatchId }: NavbarProps) {
             }`}
           >
             <Trophy className="h-5 w-5" aria-hidden="true" />
-            <span>Cục diện Swiss</span>
+            <span>Swiss &amp; Playoffs</span>
           </Link>
         </div>
       </nav>
