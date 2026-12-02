@@ -1,5 +1,11 @@
 import { NextResponse } from "next/server";
 import {
+  enrichPandaScoreMatchesWithBo3,
+  fetchBo3EnrichmentMatches,
+  isBo3EnrichmentEnabled,
+  type Bo3EnrichmentSummary,
+} from "@/lib/adapters/bo3";
+import {
   fetchAndNormalizePandaScoreMatches,
   getPandaScoreApiToken,
 } from "@/lib/adapters/pandascore";
@@ -79,8 +85,31 @@ async function handleSyncMatches(request: Request): Promise<NextResponse> {
       }
     }
 
-    // 3. Upsert Matches
-    const matchRows = bundle.matches
+    // 3. Graceful BO3.gg Enrichment (never fails PandaScore sync)
+    const bo3Summary: Bo3EnrichmentSummary = {
+      enabled: isBo3EnrichmentEnabled(),
+      fetched: 0,
+      enriched: 0,
+    };
+    let matchesToUpsert = bundle.matches;
+    if (bo3Summary.enabled && bundle.matches.length > 0) {
+      try {
+        const bo3Matches = await fetchBo3EnrichmentMatches();
+        bo3Summary.fetched = bo3Matches.length;
+        const enriched = enrichPandaScoreMatchesWithBo3(
+          bundle.matches,
+          bundle.teams,
+          bo3Matches,
+        );
+        matchesToUpsert = enriched.matches;
+        bo3Summary.enriched = enriched.enrichedCount;
+      } catch (bo3Err) {
+        console.warn("[cron/sync-matches] BO3.gg enrichment skipped:", bo3Err);
+      }
+    }
+
+    // 4. Upsert Matches
+    const matchRows = matchesToUpsert
       .map((m) => {
         const tournamentId = tournamentUuidByPsId.get(
           m.tournament_pandascore_id,
@@ -249,6 +278,7 @@ async function handleSyncMatches(request: Request): Promise<NextResponse> {
     return NextResponse.json({
       ok: true,
       filter: bundle.filter,
+      bo3Enrichment: bo3Summary,
       synced: {
         tournaments: bundle.tournaments.length,
         teams: bundle.teams.length,

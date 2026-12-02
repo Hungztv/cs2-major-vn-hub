@@ -5,7 +5,7 @@
  */
 
 const FORBIDDEN_KEY_PATTERN =
-  /(^|[_-])(odds|bet|bets|betting|bookmaker|bookmakers|wager|wagers|handicap|gambl\w*|casino|parlay|moneyline|affiliate_bet)/i;
+  /(^|[_-])(odds|bet|bets|betting|bookmaker|bookmakers|wager|wagers|handicap|gambl\w*|casino|parlay|moneyline|affiliate_bet|ggbet\w*|gg_bet)|(odds|betting|bookmaker|ggbet)/i;
 
 /** Checks if a key name is forbidden under VN legal rules. */
 export function isForbiddenBettingKey(key: string): boolean {

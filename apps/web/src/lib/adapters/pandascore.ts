@@ -20,7 +20,6 @@ const MAJOR_TOURNAMENT_KEYWORDS = [
   "iem",
   "blast",
   "fissure",
-  "betboom",
 ] as const;
 
 export function getPandaScoreApiToken(): string | undefined {
