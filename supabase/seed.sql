@@ -6,7 +6,9 @@
 -- Idempotent: có thể chạy lại nhiều lần nhờ ON CONFLICT ... DO UPDATE.
 -- ============================================================================
 
-INSERT INTO public.casters (
+SET search_path TO cs2_major, public;
+
+INSERT INTO cs2_major.casters (
     name,
     slug,
     platform,

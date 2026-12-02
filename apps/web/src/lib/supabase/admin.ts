@@ -1,12 +1,25 @@
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { createClient } from "@supabase/supabase-js";
 
-let adminClient: SupabaseClient | null = null;
+function createAdminSupabaseInstance(url: string, serviceRoleKey: string) {
+  const schema = process.env.NEXT_PUBLIC_SUPABASE_SCHEMA?.trim() || "cs2_major";
+  return createClient(url, serviceRoleKey, {
+    db: { schema },
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+    },
+  });
+}
+
+type AdminSupabaseClient = ReturnType<typeof createAdminSupabaseInstance>;
+
+let adminClient: AdminSupabaseClient | null = null;
 
 /**
- * Server-only Supabase Admin client using SUPABASE_SERVICE_ROLE_KEY.
+ * Server-only Supabase Admin client using SUPABASE_SERVICE_ROLE_KEY targeting the cs2_major schema.
  * ONLY for Route Handlers / Cron Jobs on the server — NEVER import in Client Components.
  */
-export function getSupabaseAdminClient(): SupabaseClient {
+export function getSupabaseAdminClient(): AdminSupabaseClient {
   if (typeof window !== "undefined") {
     throw new Error(
       "getSupabaseAdminClient() must only be called on the server.",
@@ -23,12 +36,7 @@ export function getSupabaseAdminClient(): SupabaseClient {
   }
 
   if (!adminClient) {
-    adminClient = createClient(url, serviceRoleKey, {
-      auth: {
-        persistSession: false,
-        autoRefreshToken: false,
-      },
-    });
+    adminClient = createAdminSupabaseInstance(url, serviceRoleKey);
   }
 
   return adminClient;

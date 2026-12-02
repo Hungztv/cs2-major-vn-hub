@@ -8,10 +8,13 @@
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
+CREATE SCHEMA IF NOT EXISTS cs2_major;
+SET search_path TO cs2_major, public;
+
 -- ----------------------------------------------------------------------------
 -- Helper Trigger: tự động cập nhật cột updated_at theo UTC
 -- ----------------------------------------------------------------------------
-CREATE OR REPLACE FUNCTION public.set_updated_at_utc()
+CREATE OR REPLACE FUNCTION cs2_major.set_updated_at_utc()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 AS $$
@@ -24,7 +27,7 @@ $$;
 -- ============================================================================
 -- 1. tournaments — Thông tin các giải đấu CS2 Major
 -- ============================================================================
-CREATE TABLE IF NOT EXISTS public.tournaments (
+CREATE TABLE IF NOT EXISTS cs2_major.tournaments (
     id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     slug                TEXT NOT NULL UNIQUE,
     name                TEXT NOT NULL,
@@ -47,16 +50,16 @@ CREATE TABLE IF NOT EXISTS public.tournaments (
 );
 
 CREATE INDEX IF NOT EXISTS idx_tournaments_status_start
-    ON public.tournaments (status, start_at DESC);
+    ON cs2_major.tournaments (status, start_at DESC);
 
 CREATE TRIGGER trg_tournaments_updated_at
-    BEFORE UPDATE ON public.tournaments
-    FOR EACH ROW EXECUTE FUNCTION public.set_updated_at_utc();
+    BEFORE UPDATE ON cs2_major.tournaments
+    FOR EACH ROW EXECUTE FUNCTION cs2_major.set_updated_at_utc();
 
 -- ============================================================================
 -- 2. teams — Danh sách đội tuyển tham dự (Chỉ dùng logo hợp pháp từ API)
 -- ============================================================================
-CREATE TABLE IF NOT EXISTS public.teams (
+CREATE TABLE IF NOT EXISTS cs2_major.teams (
     id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     slug                TEXT NOT NULL UNIQUE,
     name                TEXT NOT NULL,
@@ -71,21 +74,21 @@ CREATE TABLE IF NOT EXISTS public.teams (
 );
 
 CREATE INDEX IF NOT EXISTS idx_teams_acronym
-    ON public.teams (acronym);
+    ON cs2_major.teams (acronym);
 
 CREATE TRIGGER trg_teams_updated_at
-    BEFORE UPDATE ON public.teams
-    FOR EACH ROW EXECUTE FUNCTION public.set_updated_at_utc();
+    BEFORE UPDATE ON cs2_major.teams
+    FOR EACH ROW EXECUTE FUNCTION cs2_major.set_updated_at_utc();
 
 -- ============================================================================
 -- 3. matches — Lịch thi đấu, trạng thái & kết quả trận đấu (UTC)
 -- ============================================================================
-CREATE TABLE IF NOT EXISTS public.matches (
+CREATE TABLE IF NOT EXISTS cs2_major.matches (
     id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    tournament_id       UUID NOT NULL REFERENCES public.tournaments(id) ON DELETE CASCADE,
-    team_a_id           UUID REFERENCES public.teams(id) ON DELETE SET NULL,
-    team_b_id           UUID REFERENCES public.teams(id) ON DELETE SET NULL,
-    winner_id           UUID REFERENCES public.teams(id) ON DELETE SET NULL,
+    tournament_id       UUID NOT NULL REFERENCES cs2_major.tournaments(id) ON DELETE CASCADE,
+    team_a_id           UUID REFERENCES cs2_major.teams(id) ON DELETE SET NULL,
+    team_b_id           UUID REFERENCES cs2_major.teams(id) ON DELETE SET NULL,
+    winner_id           UUID REFERENCES cs2_major.teams(id) ON DELETE SET NULL,
     slug                TEXT NOT NULL UNIQUE,
     stage               TEXT NOT NULL
                         CHECK (stage IN ('opening', 'elimination', 'playoffs', 'showmatch', 'other')),
@@ -113,22 +116,22 @@ CREATE TABLE IF NOT EXISTS public.matches (
 );
 
 CREATE INDEX IF NOT EXISTS idx_matches_tournament_scheduled
-    ON public.matches (tournament_id, scheduled_at ASC);
+    ON cs2_major.matches (tournament_id, scheduled_at ASC);
 
 CREATE INDEX IF NOT EXISTS idx_matches_status_scheduled
-    ON public.matches (status, scheduled_at ASC);
+    ON cs2_major.matches (status, scheduled_at ASC);
 
 CREATE INDEX IF NOT EXISTS idx_matches_stage
-    ON public.matches (tournament_id, stage);
+    ON cs2_major.matches (tournament_id, stage);
 
 CREATE TRIGGER trg_matches_updated_at
-    BEFORE UPDATE ON public.matches
-    FOR EACH ROW EXECUTE FUNCTION public.set_updated_at_utc();
+    BEFORE UPDATE ON cs2_major.matches
+    FOR EACH ROW EXECUTE FUNCTION cs2_major.set_updated_at_utc();
 
 -- ============================================================================
 -- 4. casters — Danh sách kênh BLV Việt Nam & kênh phát sóng chính thức
 -- ============================================================================
-CREATE TABLE IF NOT EXISTS public.casters (
+CREATE TABLE IF NOT EXISTS cs2_major.casters (
     id                              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     name                            TEXT NOT NULL,
     slug                            TEXT NOT NULL UNIQUE,
@@ -154,19 +157,19 @@ CREATE TABLE IF NOT EXISTS public.casters (
 );
 
 CREATE INDEX IF NOT EXISTS idx_casters_active_priority
-    ON public.casters (is_active, language, priority ASC);
+    ON cs2_major.casters (is_active, language, priority ASC);
 
 CREATE TRIGGER trg_casters_updated_at
-    BEFORE UPDATE ON public.casters
-    FOR EACH ROW EXECUTE FUNCTION public.set_updated_at_utc();
+    BEFORE UPDATE ON cs2_major.casters
+    FOR EACH ROW EXECUTE FUNCTION cs2_major.set_updated_at_utc();
 
 -- ============================================================================
 -- 5. match_streams — Liên kết luồng livestream chính chủ (YouTube/Twitch/Kick)
 -- ============================================================================
-CREATE TABLE IF NOT EXISTS public.match_streams (
+CREATE TABLE IF NOT EXISTS cs2_major.match_streams (
     id                      UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    match_id                UUID REFERENCES public.matches(id) ON DELETE CASCADE,
-    caster_id               UUID NOT NULL REFERENCES public.casters(id) ON DELETE CASCADE,
+    match_id                UUID REFERENCES cs2_major.matches(id) ON DELETE CASCADE,
+    caster_id               UUID NOT NULL REFERENCES cs2_major.casters(id) ON DELETE CASCADE,
     platform                TEXT NOT NULL
                             CHECK (platform IN ('youtube', 'twitch', 'kick')),
     external_stream_id      TEXT NOT NULL,
@@ -188,25 +191,25 @@ CREATE TABLE IF NOT EXISTS public.match_streams (
 );
 
 CREATE INDEX IF NOT EXISTS idx_match_streams_match_status
-    ON public.match_streams (match_id, status);
+    ON cs2_major.match_streams (match_id, status);
 
 CREATE INDEX IF NOT EXISTS idx_match_streams_status_viewers
-    ON public.match_streams (status, viewer_count DESC);
+    ON cs2_major.match_streams (status, viewer_count DESC);
 
 CREATE INDEX IF NOT EXISTS idx_match_streams_caster
-    ON public.match_streams (caster_id, status);
+    ON cs2_major.match_streams (caster_id, status);
 
 CREATE TRIGGER trg_match_streams_updated_at
-    BEFORE UPDATE ON public.match_streams
-    FOR EACH ROW EXECUTE FUNCTION public.set_updated_at_utc();
+    BEFORE UPDATE ON cs2_major.match_streams
+    FOR EACH ROW EXECUTE FUNCTION cs2_major.set_updated_at_utc();
 
 -- ============================================================================
 -- 6. demo_replays — Metadata 2D Minimap Replay (R2 Public + Drive Cold Archive)
 -- CẢNH BÁO: drive_file_id chỉ dành cho Worker nội bộ, CẤM select ra Frontend.
 -- ============================================================================
-CREATE TABLE IF NOT EXISTS public.demo_replays (
+CREATE TABLE IF NOT EXISTS cs2_major.demo_replays (
     id                      UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    match_id                UUID NOT NULL REFERENCES public.matches(id) ON DELETE CASCADE,
+    match_id                UUID NOT NULL REFERENCES cs2_major.matches(id) ON DELETE CASCADE,
     map_number              SMALLINT NOT NULL CHECK (map_number >= 1 AND map_number <= 5),
     map_name                TEXT NOT NULL,
     status                  TEXT NOT NULL DEFAULT 'pending'
@@ -230,14 +233,14 @@ CREATE TABLE IF NOT EXISTS public.demo_replays (
 );
 
 CREATE INDEX IF NOT EXISTS idx_demo_replays_match_status
-    ON public.demo_replays (match_id, status);
+    ON cs2_major.demo_replays (match_id, status);
 
 CREATE TRIGGER trg_demo_replays_updated_at
-    BEFORE UPDATE ON public.demo_replays
-    FOR EACH ROW EXECUTE FUNCTION public.set_updated_at_utc();
+    BEFORE UPDATE ON cs2_major.demo_replays
+    FOR EACH ROW EXECUTE FUNCTION cs2_major.set_updated_at_utc();
 
 -- View công khai an toàn cho Frontend: tuyệt đối loại bỏ drive_file_id & error_message
-CREATE OR REPLACE VIEW public.demo_replays_public AS
+CREATE OR REPLACE VIEW cs2_major.demo_replays_public AS
 SELECT
     id,
     match_id,
@@ -252,40 +255,52 @@ SELECT
     ai_summary_vi,
     processed_at,
     created_at
-FROM public.demo_replays;
+FROM cs2_major.demo_replays;
 
 -- ============================================================================
 -- 7. match_votes — Bình chọn cộng đồng vui vẻ (Phi thương mại, KHÔNG cá cược)
 -- ============================================================================
-CREATE TABLE IF NOT EXISTS public.match_votes (
+CREATE TABLE IF NOT EXISTS cs2_major.match_votes (
     id                      UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    match_id                UUID NOT NULL REFERENCES public.matches(id) ON DELETE CASCADE,
-    selected_team_id        UUID NOT NULL REFERENCES public.teams(id) ON DELETE CASCADE,
+    match_id                UUID NOT NULL REFERENCES cs2_major.matches(id) ON DELETE CASCADE,
+    selected_team_id        UUID NOT NULL REFERENCES cs2_major.teams(id) ON DELETE CASCADE,
     voter_fingerprint_hash  TEXT NOT NULL,
     created_at              TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now()),
     CONSTRAINT match_votes_one_per_match UNIQUE (match_id, voter_fingerprint_hash)
 );
 
 CREATE INDEX IF NOT EXISTS idx_match_votes_match_team
-    ON public.match_votes (match_id, selected_team_id);
+    ON cs2_major.match_votes (match_id, selected_team_id);
 
 -- ============================================================================
 -- Row Level Security (RLS) Baseline
 -- Bật RLS cho mọi bảng; chỉ cho phép public đọc dữ liệu an toàn, mọi thao tác ghi
 -- đi qua Backend Service Role (và bảo vệ cột drive_file_id nội bộ).
 -- ============================================================================
-ALTER TABLE public.tournaments ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.teams ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.matches ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.casters ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.match_streams ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.demo_replays ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.match_votes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE cs2_major.tournaments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE cs2_major.teams ENABLE ROW LEVEL SECURITY;
+ALTER TABLE cs2_major.matches ENABLE ROW LEVEL SECURITY;
+ALTER TABLE cs2_major.casters ENABLE ROW LEVEL SECURITY;
+ALTER TABLE cs2_major.match_streams ENABLE ROW LEVEL SECURITY;
+ALTER TABLE cs2_major.demo_replays ENABLE ROW LEVEL SECURITY;
+ALTER TABLE cs2_major.match_votes ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY "Public read tournaments" ON public.tournaments FOR SELECT USING (TRUE);
-CREATE POLICY "Public read teams" ON public.teams FOR SELECT USING (TRUE);
-CREATE POLICY "Public read matches" ON public.matches FOR SELECT USING (TRUE);
-CREATE POLICY "Public read active casters" ON public.casters FOR SELECT USING (is_active = TRUE);
-CREATE POLICY "Public read match_streams" ON public.match_streams FOR SELECT USING (TRUE);
+CREATE POLICY "Public read tournaments" ON cs2_major.tournaments FOR SELECT USING (TRUE);
+CREATE POLICY "Public read teams" ON cs2_major.teams FOR SELECT USING (TRUE);
+CREATE POLICY "Public read matches" ON cs2_major.matches FOR SELECT USING (TRUE);
+CREATE POLICY "Public read active casters" ON cs2_major.casters FOR SELECT USING (is_active = TRUE);
+CREATE POLICY "Public read match_streams" ON cs2_major.match_streams FOR SELECT USING (TRUE);
 -- Không cấp SELECT trực tiếp trên demo_replays cho role anon để tránh lộ drive_file_id;
 -- Web đọc qua Backend API Route sử dụng projection an toàn hoặc view demo_replays_public.
+
+-- ============================================================================
+-- PostgREST Custom Schema Grants (cs2_major)
+-- Lưu ý: Trên Supabase Dashboard -> Settings -> API -> Exposed schemas,
+-- cần thêm "cs2_major" vào danh sách Exposed schemas.
+-- ============================================================================
+GRANT USAGE ON SCHEMA cs2_major TO anon, authenticated, service_role;
+GRANT SELECT ON ALL TABLES IN SCHEMA cs2_major TO anon, authenticated;
+GRANT ALL ON ALL TABLES IN SCHEMA cs2_major TO service_role;
+GRANT ALL ON ALL SEQUENCES IN SCHEMA cs2_major TO service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA cs2_major GRANT SELECT ON TABLES TO anon, authenticated;
+ALTER DEFAULT PRIVILEGES IN SCHEMA cs2_major GRANT ALL ON TABLES TO service_role;
