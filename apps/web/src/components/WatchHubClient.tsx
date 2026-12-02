@@ -234,11 +234,15 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
                 </div>
               ) : embedSrc ? (
                 <iframe
-                  key={`${activeStream.id}-${hostname ?? "ssr"}`}
+                  key={
+                    activeStream.platform === "twitch"
+                      ? `${activeStream.id}-${hostname ?? "ssr"}`
+                      : activeStream.id
+                  }
                   src={embedSrc}
                   title={activeStream.title}
                   className="h-full w-full border-0"
-                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                   allowFullScreen
                   referrerPolicy="strict-origin-when-cross-origin"
                 />

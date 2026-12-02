@@ -1,0 +1,514 @@
+import { stripBettingFields } from "@/lib/sanitizer";
+import type {
+  BestOfFormat,
+  CasterLanguage,
+  MapScore,
+  MatchStage,
+  MatchStatus,
+  StreamPlatform,
+  StreamStatus,
+  TournamentStatus,
+} from "@/types/database";
+
+const PANDASCORE_API_BASE = "https://api.pandascore.co";
+
+interface PandaScoreTeam {
+  id: number;
+  slug: string;
+  name: string;
+  acronym: string | null;
+  location: string | null;
+  image_url: string | null;
+}
+
+interface PandaScoreOpponentWrapper {
+  type?: string;
+  opponent?: PandaScoreTeam | null;
+}
+
+interface PandaScoreResult {
+  team_id: number;
+  score: number;
+}
+
+interface PandaScoreGame {
+  position: number;
+  status: string;
+  map?: { name?: string | null } | null;
+  rounds_score?: Array<{ team_id: number; score: number }>;
+}
+
+interface PandaScoreStream {
+  main?: boolean;
+  language?: string | null;
+  raw_url?: string | null;
+  embed_url?: string | null;
+  official?: boolean;
+}
+
+interface PandaScoreTournament {
+  id: number;
+  slug: string;
+  name: string;
+  begin_at: string | null;
+  end_at: string | null;
+  tier?: string | null;
+  region?: string | null;
+  prizepool?: string | null;
+  league?: {
+    name?: string | null;
+    image_url?: string | null;
+  } | null;
+  serie?: {
+    full_name?: string | null;
+    name?: string | null;
+  } | null;
+}
+
+interface PandaScoreMatch {
+  id: number;
+  slug: string;
+  name: string;
+  status: string;
+  number_of_games: number;
+  scheduled_at: string | null;
+  begin_at: string | null;
+  end_at: string | null;
+  winner_id: number | null;
+  opponents?: PandaScoreOpponentWrapper[];
+  results?: PandaScoreResult[];
+  games?: PandaScoreGame[];
+  streams_list?: PandaScoreStream[];
+  tournament?: PandaScoreTournament | null;
+  league?: {
+    name?: string | null;
+    image_url?: string | null;
+  } | null;
+}
+
+export interface NormalizedTournamentUpsert {
+  slug: string;
+  name: string;
+  short_name: string;
+  tier: string;
+  location: string | null;
+  organizer: string | null;
+  current_stage: string | null;
+  status: TournamentStatus;
+  start_at: string | null;
+  end_at: string | null;
+  logo_url: string | null;
+  pandascore_id: number;
+  source_attribution: string;
+}
+
+export interface NormalizedTeamUpsert {
+  slug: string;
+  name: string;
+  acronym: string;
+  country_code: string | null;
+  region: string | null;
+  logo_url: string | null;
+  pandascore_id: number;
+}
+
+export interface NormalizedMatchRecord {
+  slug: string;
+  pandascore_id: number;
+  tournament_pandascore_id: number;
+  team_a_pandascore_id: number | null;
+  team_b_pandascore_id: number | null;
+  winner_pandascore_id: number | null;
+  stage: MatchStage;
+  round_label: string | null;
+  swiss_record: string | null;
+  best_of: BestOfFormat;
+  status: MatchStatus;
+  scheduled_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  team_a_score: number;
+  team_b_score: number;
+  map_scores: MapScore[];
+  is_featured: boolean;
+}
+
+export interface NormalizedOfficialStream {
+  match_pandascore_id: number;
+  caster_slug: string;
+  caster_name: string;
+  platform: StreamPlatform;
+  language: CasterLanguage;
+  channel_id: string;
+  channel_handle: string | null;
+  channel_url: string;
+  is_official: boolean;
+  external_stream_id: string;
+  title: string;
+  stream_url: string;
+  embed_url: string;
+  is_embeddable: boolean;
+  status: StreamStatus;
+}
+
+export interface PandaScoreSyncBundle {
+  tournaments: NormalizedTournamentUpsert[];
+  teams: NormalizedTeamUpsert[];
+  matches: NormalizedMatchRecord[];
+  streams: NormalizedOfficialStream[];
+}
+
+function mapMatchStatus(raw: string): MatchStatus {
+  switch (raw) {
+    case "running":
+      return "live";
+    case "finished":
+      return "finished";
+    case "canceled":
+      return "canceled";
+    case "postponed":
+      return "postponed";
+    default:
+      return "scheduled";
+  }
+}
+
+function mapBestOf(num: number): BestOfFormat {
+  if (num >= 5) return 5;
+  if (num >= 3) return 3;
+  return 1;
+}
+
+function inferStage(tournamentName: string): MatchStage {
+  const lower = tournamentName.toLowerCase();
+  if (lower.includes("playoff") || lower.includes("final")) return "playoffs";
+  if (lower.includes("opening")) return "opening";
+  if (lower.includes("showmatch")) return "showmatch";
+  if (
+    lower.includes("elimination") ||
+    lower.includes("swiss") ||
+    lower.includes("stage")
+  ) {
+    return "elimination";
+  }
+  return "other";
+}
+
+function mapLanguage(rawLang: string | null | undefined): CasterLanguage {
+  if (!rawLang) return "en";
+  const lower = rawLang.toLowerCase();
+  if (lower.startsWith("vi")) return "vi";
+  if (lower.startsWith("en")) return "en";
+  return "other";
+}
+
+function parseStreamUrl(rawUrl: string): {
+  platform: StreamPlatform;
+  externalId: string;
+  channelId: string;
+  channelHandle: string | null;
+  channelUrl: string;
+  embedUrl: string;
+} | null {
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+
+    if (host === "twitch.tv" || host === "m.twitch.tv") {
+      const channel = parsed.pathname.split("/").filter(Boolean)[0];
+      if (!channel) return null;
+      const lower = channel.toLowerCase();
+      return {
+        platform: "twitch",
+        externalId: lower,
+        channelId: lower,
+        channelHandle: lower,
+        channelUrl: `https://www.twitch.tv/${lower}`,
+        embedUrl: `https://player.twitch.tv/?channel=${encodeURIComponent(lower)}`,
+      };
+    }
+
+    if (host === "youtube.com" || host === "youtu.be" || host === "m.youtube.com") {
+      let videoId = parsed.searchParams.get("v");
+      if (!videoId && host === "youtu.be") {
+        videoId = parsed.pathname.split("/").filter(Boolean)[0] ?? null;
+      }
+      if (!videoId && parsed.pathname.startsWith("/live/")) {
+        videoId = parsed.pathname.split("/")[2] ?? null;
+      }
+      if (!videoId) return null;
+      return {
+        platform: "youtube",
+        externalId: videoId,
+        channelId: `yt-${videoId}`,
+        channelHandle: null,
+        channelUrl: `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`,
+        embedUrl: `https://www.youtube.com/embed/${encodeURIComponent(videoId)}`,
+      };
+    }
+
+    if (host === "kick.com") {
+      const channel = parsed.pathname.split("/").filter(Boolean)[0];
+      if (!channel) return null;
+      const lower = channel.toLowerCase();
+      return {
+        platform: "kick",
+        externalId: lower,
+        channelId: lower,
+        channelHandle: lower,
+        channelUrl: `https://kick.com/${lower}`,
+        embedUrl: `https://player.kick.com/${encodeURIComponent(lower)}`,
+      };
+    }
+
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function buildAcronym(team: PandaScoreTeam): string {
+  if (team.acronym && team.acronym.trim().length > 0) {
+    return team.acronym.trim().toUpperCase();
+  }
+  const letters = team.name
+    .replace(/[^a-zA-Z0-9\s]/g, "")
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((part) => part[0] ?? "")
+    .join("")
+    .toUpperCase();
+  return (letters || team.name.slice(0, 4)).slice(0, 5).toUpperCase();
+}
+
+function normalizeCountryCode(location: string | null): string | null {
+  if (!location) return null;
+  const trimmed = location.trim().toUpperCase();
+  return /^[A-Z]{2}$/.test(trimmed) ? trimmed : null;
+}
+
+async function fetchPandaScoreEndpoint(
+  path: string,
+  token: string,
+): Promise<PandaScoreMatch[]> {
+  const response = await fetch(`${PANDASCORE_API_BASE}${path}`, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/json",
+    },
+    cache: "no-store",
+  });
+
+  if (!response.ok) {
+    throw new Error(
+      `PandaScore ${path} returned HTTP ${response.status} ${response.statusText}`,
+    );
+  }
+
+  const rawJson: unknown = await response.json();
+  // ZERO TOLERANCE: strip all betting/odds/bookmaker fields immediately
+  const sanitized = stripBettingFields(rawJson);
+  return Array.isArray(sanitized) ? (sanitized as PandaScoreMatch[]) : [];
+}
+
+/**
+ * Fetches running, upcoming, and past CS2 matches from PandaScore,
+ * strips 100% of betting/odds fields, and normalizes to supabase/schema.sql.
+ */
+export async function fetchAndNormalizePandaScoreMatches(
+  token: string,
+): Promise<PandaScoreSyncBundle> {
+  const [running, upcoming, past] = await Promise.all([
+    fetchPandaScoreEndpoint("/csgo/matches/running?per_page=25", token),
+    fetchPandaScoreEndpoint(
+      "/csgo/matches/upcoming?per_page=30&sort=begin_at",
+      token,
+    ),
+    fetchPandaScoreEndpoint(
+      "/csgo/matches/past?per_page=25&sort=-end_at",
+      token,
+    ),
+  ]);
+
+  const rawMatches = [...running, ...upcoming, ...past];
+  const tournamentsMap = new Map<number, NormalizedTournamentUpsert>();
+  const teamsMap = new Map<number, NormalizedTeamUpsert>();
+  const matchesMap = new Map<number, NormalizedMatchRecord>();
+  const streamsMap = new Map<string, NormalizedOfficialStream>();
+
+  const nowIso = new Date().toISOString();
+
+  for (const m of rawMatches) {
+    if (!m.tournament) continue;
+
+    // 1. Tournament
+    if (!tournamentsMap.has(m.tournament.id)) {
+      const leagueName = m.league?.name ?? m.tournament.league?.name ?? null;
+      const serieName =
+        m.tournament.serie?.full_name ?? m.tournament.serie?.name ?? null;
+      const fullName = [leagueName, serieName, m.tournament.name]
+        .filter((part): part is string => Boolean(part && part.trim()))
+        .join(" — ");
+
+      const status: TournamentStatus =
+        m.status === "running"
+          ? "ongoing"
+          : m.tournament.end_at && m.tournament.end_at < nowIso
+            ? "completed"
+            : "upcoming";
+
+      tournamentsMap.set(m.tournament.id, {
+        slug: m.tournament.slug,
+        name: fullName || m.tournament.name,
+        short_name: leagueName
+          ? `${leagueName} ${m.tournament.name}`.slice(0, 60)
+          : m.tournament.name,
+        tier: m.tournament.tier ?? "a",
+        location: m.tournament.region ?? null,
+        organizer: leagueName,
+        current_stage: m.tournament.name,
+        status,
+        start_at: m.tournament.begin_at,
+        end_at: m.tournament.end_at,
+        logo_url: m.league?.image_url ?? m.tournament.league?.image_url ?? null,
+        pandascore_id: m.tournament.id,
+        source_attribution: "PandaScore / Liquipedia (CC-BY-SA 3.0)",
+      });
+    }
+
+    // 2. Teams
+    const opponents = (m.opponents ?? [])
+      .map((wrap) => wrap.opponent)
+      .filter((team): team is PandaScoreTeam => Boolean(team && team.id));
+
+    for (const team of opponents) {
+      if (!teamsMap.has(team.id)) {
+        teamsMap.set(team.id, {
+          slug: team.slug,
+          name: team.name,
+          acronym: buildAcronym(team),
+          country_code: normalizeCountryCode(team.location),
+          region: null,
+          logo_url: team.image_url,
+          pandascore_id: team.id,
+        });
+      }
+    }
+
+    const teamA = opponents[0] ?? null;
+    const teamB = opponents[1] ?? null;
+    if (teamA && teamB && teamA.id === teamB.id) {
+      continue;
+    }
+
+    // 3. Scores & Map breakdown
+    const scoreByTeamId = new Map<number, number>(
+      (m.results ?? []).map((r) => [r.team_id, Math.max(0, r.score)]),
+    );
+    const teamAScore = teamA ? (scoreByTeamId.get(teamA.id) ?? 0) : 0;
+    const teamBScore = teamB ? (scoreByTeamId.get(teamB.id) ?? 0) : 0;
+
+    const mapScores: MapScore[] = (m.games ?? [])
+      .filter((g) => Boolean(g.map?.name))
+      .map((g) => {
+        const roundsA =
+          teamA && g.rounds_score
+            ? (g.rounds_score.find((r) => r.team_id === teamA.id)?.score ?? 0)
+            : 0;
+        const roundsB =
+          teamB && g.rounds_score
+            ? (g.rounds_score.find((r) => r.team_id === teamB.id)?.score ?? 0)
+            : 0;
+        const mapStatus: MapScore["status"] =
+          g.status === "finished"
+            ? "finished"
+            : g.status === "running"
+              ? "live"
+              : "scheduled";
+        return {
+          map_number: g.position,
+          map_name: g.map?.name ?? `map_${g.position}`,
+          team_a_rounds: Math.max(0, roundsA),
+          team_b_rounds: Math.max(0, roundsB),
+          status: mapStatus,
+        };
+      });
+
+    const normalizedStatus = mapMatchStatus(m.status);
+    const validWinnerId =
+      m.winner_id && (m.winner_id === teamA?.id || m.winner_id === teamB?.id)
+        ? m.winner_id
+        : null;
+
+    matchesMap.set(m.id, {
+      slug: m.slug,
+      pandascore_id: m.id,
+      tournament_pandascore_id: m.tournament.id,
+      team_a_pandascore_id: teamA?.id ?? null,
+      team_b_pandascore_id: teamB?.id ?? null,
+      winner_pandascore_id: validWinnerId,
+      stage: inferStage(m.tournament.name),
+      round_label: m.tournament.name,
+      swiss_record: null,
+      best_of: mapBestOf(m.number_of_games),
+      status: normalizedStatus,
+      scheduled_at: m.scheduled_at ?? m.begin_at ?? nowIso,
+      started_at: m.begin_at,
+      finished_at: m.end_at,
+      team_a_score: teamAScore,
+      team_b_score: teamBScore,
+      map_scores: mapScores,
+      is_featured: normalizedStatus === "live" || m.number_of_games >= 3,
+    });
+
+    // 4. Official Streams from PandaScore streams_list
+    const streamStatus: StreamStatus =
+      normalizedStatus === "live"
+        ? "live"
+        : normalizedStatus === "finished" || normalizedStatus === "canceled"
+          ? "ended"
+          : "upcoming";
+
+    for (const rawStream of m.streams_list ?? []) {
+      if (!rawStream.raw_url) continue;
+      const parsed = parseStreamUrl(rawStream.raw_url);
+      if (!parsed) continue;
+
+      const lang = mapLanguage(rawStream.language);
+      const streamKey = `${parsed.platform}:${parsed.externalId}`;
+      const casterSlug = `ps-${parsed.platform}-${parsed.channelId}`
+        .toLowerCase()
+        .replace(/[^a-z0-9-_]/g, "-")
+        .slice(0, 64);
+
+      if (!streamsMap.has(streamKey)) {
+        streamsMap.set(streamKey, {
+          match_pandascore_id: m.id,
+          caster_slug: casterSlug,
+          caster_name: parsed.channelHandle
+            ? `${parsed.channelHandle} (${lang.toUpperCase()})`
+            : `${m.league?.name ?? "Official"} (${parsed.platform})`,
+          platform: parsed.platform,
+          language: lang,
+          channel_id: parsed.channelId,
+          channel_handle: parsed.channelHandle,
+          channel_url: parsed.channelUrl,
+          is_official: Boolean(rawStream.official || rawStream.main),
+          external_stream_id: parsed.externalId,
+          title: m.name,
+          stream_url: rawStream.raw_url,
+          embed_url: parsed.embedUrl,
+          is_embeddable: true,
+          status: streamStatus,
+        });
+      }
+    }
+  }
+
+  return {
+    tournaments: Array.from(tournamentsMap.values()),
+    teams: Array.from(teamsMap.values()),
+    matches: Array.from(matchesMap.values()),
+    streams: Array.from(streamsMap.values()),
+  };
+}

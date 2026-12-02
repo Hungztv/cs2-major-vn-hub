@@ -4,19 +4,17 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { CalendarDays, Eye, EyeOff, Radio, Trophy } from "lucide-react";
 import { useSpoilerFree } from "@/hooks/useSpoilerFree";
-import { HYDRATED_MATCHES } from "@/lib/mock-data";
-
-const PRIMARY_LIVE_MATCH_ID =
-  HYDRATED_MATCHES.find((m) => m.status === "live")?.id ??
-  HYDRATED_MATCHES[0]?.id ??
-  "";
 
 const NAV_ITEMS = [
   { href: "/", label: "Lịch đấu", icon: CalendarDays },
   { href: "/standings", label: "Cục diện Swiss", icon: Trophy },
 ] as const;
 
-export function Navbar() {
+interface NavbarProps {
+  primaryLiveMatchId: string;
+}
+
+export function Navbar({ primaryLiveMatchId }: NavbarProps) {
   const pathname = usePathname();
   const { isSpoilerFree, toggleSpoilerFree } = useSpoilerFree();
 
@@ -147,7 +145,7 @@ export function Navbar() {
 
           <Link
             href={
-              PRIMARY_LIVE_MATCH_ID ? `/matches/${PRIMARY_LIVE_MATCH_ID}` : "/"
+              primaryLiveMatchId ? `/matches/${primaryLiveMatchId}` : "/"
             }
             className={`flex min-h-[56px] flex-col items-center justify-center gap-1 text-xs font-medium ${
               isWatchRoute ? "text-status-live" : "text-text-secondary"

@@ -133,15 +133,15 @@ Chi tiết DDL xem tại `supabase/schema.sql`. Mọi cột thời gian đều d
 
 ### Phase 1: Core Web & Match Center
 - [x] Khởi tạo Next.js App Router + TypeScript `strict` + Tailwind CSS trong `apps/web` theo `docs/UI_THEME.md`.
-- [ ] Cấu hình Supabase Client (Server/Admin) và Upstash Redis Cache helper trong `apps/web/src/lib/`.
-- [ ] Xây dựng Backend Sanitizer đảm bảo lọc bỏ 100% dữ liệu `odds`/`betting`/`bookmaker`.
-- [ ] Xây dựng Cron Route đồng bộ `tournaments`, `teams`, `matches` từ PandaScore (và bổ sung Liquipedia kèm nguồn CC-BY-SA 3.0).
+- [x] Cấu hình Supabase Client (Server/Admin) và Upstash Redis Cache helper trong `apps/web/src/lib/`.
+- [x] Xây dựng Backend Sanitizer đảm bảo lọc bỏ 100% dữ liệu `odds`/`betting`/`bookmaker`.
+- [x] Xây dựng Cron Route đồng bộ `tournaments`, `teams`, `matches` từ PandaScore (và bổ sung Liquipedia kèm nguồn CC-BY-SA 3.0).
 - [x] Xây dựng trang chủ Match Center (Live / Sắp diễn ra / Đã kết thúc), hiển thị giờ VN (GMT+7), logo đội hợp pháp và Footer Disclaimer (Valve/PGL/ESL).
 
 ### Phase 2: Watch Hub & Auto-Stream Scanner
-- [ ] Seed danh sách `casters` Việt Nam & quốc tế (kèm `youtube_uploads_playlist_id` dạng `UU...`).
-- [ ] Xây dựng YouTube Scanner tuân thủ combo 2 units (`playlistItems.list` + `videos.list`, cấm `search.list`).
-- [ ] Xây dựng Twitch Helix Scanner & bộ thuật toán Auto-Match caster VN với trận đấu.
+- [x] Seed danh sách `casters` Việt Nam & quốc tế (kèm `youtube_uploads_playlist_id` dạng `UU...`).
+- [x] Xây dựng YouTube Scanner tuân thủ combo 2 units (`playlistItems.list` + `videos.list`, cấm `search.list`).
+- [x] Xây dựng Twitch Helix Scanner & bộ thuật toán Auto-Match caster VN với trận đấu.
 - [x] Xây dựng trang Watch Hub: danh sách luồng theo trận, official `iframe` Embed (YouTube, Twitch truyền động `parent`, Kick), nút mở nền tảng gốc và UI Fallback khi tắt nhúng.
 
 ### Phase 3: Swiss / Playoffs & Spoiler-Free

@@ -3,6 +3,7 @@ import { Be_Vietnam_Pro, JetBrains_Mono } from "next/font/google";
 import { Footer } from "@/components/Footer";
 import { Navbar } from "@/components/Navbar";
 import { SpoilerFreeProvider } from "@/hooks/useSpoilerFree";
+import { getMatches } from "@/lib/data-service";
 import "./globals.css";
 
 const beVietnamPro = Be_Vietnam_Pro({
@@ -25,19 +26,27 @@ export const metadata: Metadata = {
     "Trạm theo dõi PGL Major Singapore 2026 dành cho cộng đồng Counter-Strike 2 Việt Nam: lịch thi đấu giờ VN (GMT+7), xem livestream chính chủ BLV Việt Nam và chế độ Chống Spoiler toàn cục.",
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const { matches } = await getMatches();
+  const primaryLiveMatchId =
+    matches.find((m) => m.status === "live")?.id ?? matches[0]?.id ?? "";
+
   return (
     <html
       lang="vi"
+      suppressHydrationWarning
       className={`dark ${beVietnamPro.variable} ${jetbrainsMono.variable}`}
     >
-      <body className="flex min-h-dvh flex-col bg-bg-primary text-text-primary antialiased">
+      <body
+        suppressHydrationWarning
+        className="flex min-h-dvh flex-col bg-bg-primary text-text-primary antialiased"
+      >
         <SpoilerFreeProvider>
-          <Navbar />
+          <Navbar primaryLiveMatchId={primaryLiveMatchId} />
           <main className="mx-auto w-full max-w-6xl flex-1 px-4 pt-5 pb-6 sm:pt-7">
             {children}
           </main>
