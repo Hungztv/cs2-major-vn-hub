@@ -785,3 +785,214 @@ export async function fetchAndNormalizePandaScoreMatches(
     },
   };
 }
+
+interface PandaScorePlayerRaw {
+  id: number;
+  slug?: string | null;
+  name?: string | null;
+  first_name?: string | null;
+  last_name?: string | null;
+  nationality?: string | null;
+  age?: number | null;
+  birthday?: string | null;
+  role?: string | null;
+  image_url?: string | null;
+  active?: boolean | null;
+  current_team?: PandaScoreTeam | null;
+}
+
+interface PandaScoreTeamDetailRaw extends PandaScoreTeam {
+  players?: PandaScorePlayerRaw[] | null;
+}
+
+export interface NormalizedTeamPlayer {
+  id: string;
+  pandascore_id: number | null;
+  name: string;
+  first_name: string | null;
+  last_name: string | null;
+  nationality: string | null;
+  age: number | null;
+  birthday: string | null;
+  role: string | null;
+  image_url: string | null;
+  active: boolean;
+}
+
+export interface NormalizedTeamRoster {
+  pandascore_id: number;
+  slug: string;
+  name: string;
+  acronym: string;
+  country_code: string | null;
+  logo_url: string | null;
+  players: NormalizedTeamPlayer[];
+}
+
+export interface NormalizedPlayerDetail extends NormalizedTeamPlayer {
+  slug: string | null;
+  current_team: {
+    pandascore_id: number;
+    slug: string;
+    name: string;
+    acronym: string;
+    country_code: string | null;
+    logo_url: string | null;
+  } | null;
+}
+
+function cleanOptionalText(value: string | null | undefined): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function deriveAgeFromBirthday(birthday: string | null): number | null {
+  if (!birthday) return null;
+  const parsed = new Date(birthday);
+  if (Number.isNaN(parsed.getTime())) return null;
+  const now = new Date();
+  let years = now.getUTCFullYear() - parsed.getUTCFullYear();
+  const monthDiff = now.getUTCMonth() - parsed.getUTCMonth();
+  if (
+    monthDiff < 0 ||
+    (monthDiff === 0 && now.getUTCDate() < parsed.getUTCDate())
+  ) {
+    years -= 1;
+  }
+  return years >= 13 && years <= 70 ? years : null;
+}
+
+function normalizePlayerRecord(raw: PandaScorePlayerRaw): NormalizedTeamPlayer {
+  const birthday = cleanOptionalText(raw.birthday);
+  const rawAge =
+    typeof raw.age === "number" && Number.isFinite(raw.age) && raw.age > 0
+      ? Math.floor(raw.age)
+      : deriveAgeFromBirthday(birthday);
+  const nationalityRaw = cleanOptionalText(raw.nationality);
+
+  return {
+    id: String(raw.id),
+    pandascore_id: raw.id,
+    name: cleanOptionalText(raw.name) ?? `Player #${raw.id}`,
+    first_name: cleanOptionalText(raw.first_name),
+    last_name: cleanOptionalText(raw.last_name),
+    nationality: nationalityRaw ? nationalityRaw.toUpperCase() : null,
+    age: rawAge,
+    birthday,
+    role: cleanOptionalText(raw.role),
+    image_url: cleanOptionalText(raw.image_url),
+    active: raw.active !== false,
+  };
+}
+
+async function fetchPandaScoreObject<T>(
+  path: string,
+  token: string,
+): Promise<T | null> {
+  const response = await fetch(`${PANDASCORE_API_BASE}${path}`, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/json",
+    },
+    cache: "no-store",
+  });
+
+  if (response.status === 404) {
+    return null;
+  }
+
+  if (!response.ok) {
+    throw new Error(
+      `PandaScore ${path} returned HTTP ${response.status} ${response.statusText}`,
+    );
+  }
+
+  const rawJson: unknown = await response.json();
+  // ZERO TOLERANCE: strip all betting/odds/bookmaker fields immediately
+  const sanitized = stripBettingFields(rawJson);
+  if (!sanitized || typeof sanitized !== "object" || Array.isArray(sanitized)) {
+    return null;
+  }
+  return sanitized as T;
+}
+
+/**
+ * Fetches a CS2 team and its active player roster from PandaScore (`GET /csgo/teams/{id}`).
+ * All responses pass through `stripBettingFields`.
+ */
+export async function fetchPandaScoreTeamRoster(
+  teamExternalId: string,
+  token?: string,
+): Promise<NormalizedTeamRoster | null> {
+  const cleanId = teamExternalId.trim();
+  if (!cleanId) return null;
+
+  const resolvedToken = token?.trim() || getPandaScoreApiToken();
+  if (!resolvedToken) return null;
+
+  const rawTeam = await fetchPandaScoreObject<PandaScoreTeamDetailRaw>(
+    `/csgo/teams/${encodeURIComponent(cleanId)}`,
+    resolvedToken,
+  );
+  if (!rawTeam || typeof rawTeam.id !== "number") {
+    return null;
+  }
+
+  const players = (rawTeam.players ?? [])
+    .filter((p): p is PandaScorePlayerRaw => Boolean(p && typeof p.id === "number"))
+    .map(normalizePlayerRecord)
+    .sort((a, b) => Number(b.active) - Number(a.active));
+
+  return {
+    pandascore_id: rawTeam.id,
+    slug: rawTeam.slug,
+    name: rawTeam.name,
+    acronym: buildAcronym(rawTeam),
+    country_code: normalizeCountryCode(rawTeam.location),
+    logo_url: cleanOptionalText(rawTeam.image_url),
+    players,
+  };
+}
+
+/**
+ * Fetches detailed information for a single CS2 player from PandaScore (`GET /csgo/players/{id}`).
+ * All responses pass through `stripBettingFields`.
+ */
+export async function fetchPandaScorePlayerDetail(
+  playerExternalId: string,
+  token?: string,
+): Promise<NormalizedPlayerDetail | null> {
+  const cleanId = playerExternalId.trim();
+  if (!cleanId) return null;
+
+  const resolvedToken = token?.trim() || getPandaScoreApiToken();
+  if (!resolvedToken) return null;
+
+  const rawPlayer = await fetchPandaScoreObject<PandaScorePlayerRaw>(
+    `/csgo/players/${encodeURIComponent(cleanId)}`,
+    resolvedToken,
+  );
+  if (!rawPlayer || typeof rawPlayer.id !== "number") {
+    return null;
+  }
+
+  const base = normalizePlayerRecord(rawPlayer);
+  const team = rawPlayer.current_team;
+
+  return {
+    ...base,
+    slug: cleanOptionalText(rawPlayer.slug),
+    current_team:
+      team && typeof team.id === "number"
+        ? {
+            pandascore_id: team.id,
+            slug: team.slug,
+            name: team.name,
+            acronym: buildAcronym(team),
+            country_code: normalizeCountryCode(team.location),
+            logo_url: cleanOptionalText(team.image_url),
+          }
+        : null,
+  };
+}

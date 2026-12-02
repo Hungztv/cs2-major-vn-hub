@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo } from "react";
 import {
   CheckCircle2,
@@ -262,17 +263,21 @@ export function SwissStandingsClient({
                   key={entry.team.id}
                   className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5"
                 >
-                  <div className="flex min-w-0 items-center gap-3">
+                  <Link
+                    href={`/teams/${entry.team.id}`}
+                    onClick={(e) => e.stopPropagation()}
+                    className="group/team flex min-w-0 items-center gap-3"
+                  >
                     <TeamLogo team={entry.team} size="md" />
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-bold text-text-primary">
+                      <p className="truncate text-sm font-bold text-text-primary transition-colors group-hover/team:text-cs2-t">
                         {entry.team.name}
                       </p>
                       <p className="text-xs text-text-muted">
                         {entry.team.acronym} · {entry.team.region ?? "Europe"}
                       </p>
                     </div>
-                  </div>
+                  </Link>
 
                   <div className="flex flex-wrap items-center gap-2.5 sm:gap-3.5">
                     {rowRevealed ? (
@@ -472,10 +477,14 @@ export function SwissStandingsClient({
                           </span>
 
                           {/* Team Logo + Name */}
-                          <div className="flex min-w-0 items-center gap-3">
+                          <Link
+                            href={`/teams/${entry.team.id}`}
+                            onClick={(e) => e.stopPropagation()}
+                            className="group/team flex min-w-0 items-center gap-3"
+                          >
                             <TeamLogo team={entry.team} size="md" />
                             <div className="min-w-0">
-                              <p className="truncate text-sm font-bold text-text-primary">
+                              <p className="truncate text-sm font-bold text-text-primary transition-colors group-hover/team:text-cs2-t">
                                 {entry.team.name}
                               </p>
                               <p className="truncate text-xs text-text-muted">
@@ -487,7 +496,7 @@ export function SwissStandingsClient({
                                     : ""}
                               </p>
                             </div>
-                          </div>
+                          </Link>
 
                           {/* Prominent W-L Badge */}
                           <div className="flex justify-center">
@@ -552,16 +561,22 @@ export function SwissStandingsClient({
                               >
                                 #{rank}
                               </span>
-                              <TeamLogo team={entry.team} size="sm" />
-                              <div className="min-w-0">
-                                <p className="truncate text-sm font-bold text-text-primary">
-                                  {entry.team.name}
-                                </p>
-                                <p className="font-mono text-[11px] text-text-muted">
-                                  {entry.team.acronym} · Map {entry.maps_won}-
-                                  {entry.maps_lost}
-                                </p>
-                              </div>
+                              <Link
+                                href={`/teams/${entry.team.id}`}
+                                onClick={(e) => e.stopPropagation()}
+                                className="group/team flex min-w-0 items-center gap-2.5"
+                              >
+                                <TeamLogo team={entry.team} size="sm" />
+                                <div className="min-w-0">
+                                  <p className="truncate text-sm font-bold text-text-primary transition-colors group-hover/team:text-cs2-t">
+                                    {entry.team.name}
+                                  </p>
+                                  <p className="font-mono text-[11px] text-text-muted">
+                                    {entry.team.acronym} · Map {entry.maps_won}-
+                                    {entry.maps_lost}
+                                  </p>
+                                </div>
+                              </Link>
                             </div>
 
                             <div className="flex shrink-0 items-center gap-2">

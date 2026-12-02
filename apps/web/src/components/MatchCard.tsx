@@ -155,26 +155,41 @@ export function MatchCard({ match, nowMs }: MatchCardProps) {
       <div className="px-3.5 py-3.5 sm:px-5 sm:py-4">
         <div className="grid grid-cols-[1fr_minmax(96px,auto)_1fr] items-center gap-2.5 sm:gap-5">
           {/* Team A */}
-          <div className="flex min-w-0 items-center justify-end gap-2.5 text-right sm:gap-3.5">
-            <div className="min-w-0">
-              <p
-                className={`truncate text-sm font-extrabold sm:text-base ${
-                  teamBWon ? "text-text-muted" : "text-text-primary"
-                }`}
-              >
-                <span className="sm:hidden">
-                  {match.team_a?.acronym ?? "TBD"}
-                </span>
-                <span className="hidden sm:inline">
-                  {match.team_a?.name ?? "Chưa xác định"}
-                </span>
-              </p>
-              <p className="hidden font-mono text-[11px] font-medium text-text-muted sm:block">
-                {match.team_a?.acronym ?? "TBD"}
-              </p>
+          {match.team_a ? (
+            <Link
+              href={`/teams/${match.team_a.id}`}
+              onClick={(e) => e.stopPropagation()}
+              className="group/team flex min-w-0 items-center justify-end gap-2.5 rounded-lg py-0.5 text-right transition-colors sm:gap-3.5"
+            >
+              <div className="min-w-0">
+                <p
+                  className={`truncate text-sm font-extrabold transition-colors group-hover/team:text-cs2-t sm:text-base ${
+                    teamBWon ? "text-text-muted" : "text-text-primary"
+                  }`}
+                >
+                  <span className="sm:hidden">{match.team_a.acronym}</span>
+                  <span className="hidden sm:inline">{match.team_a.name}</span>
+                </p>
+                <p className="hidden font-mono text-[11px] font-medium text-text-muted sm:block">
+                  {match.team_a.acronym}
+                </p>
+              </div>
+              <TeamLogo team={match.team_a} size="md" />
+            </Link>
+          ) : (
+            <div className="flex min-w-0 items-center justify-end gap-2.5 text-right sm:gap-3.5">
+              <div className="min-w-0">
+                <p className="truncate text-sm font-extrabold text-text-muted sm:text-base">
+                  <span className="sm:hidden">TBD</span>
+                  <span className="hidden sm:inline">Chưa xác định</span>
+                </p>
+                <p className="hidden font-mono text-[11px] font-medium text-text-muted sm:block">
+                  TBD
+                </p>
+              </div>
+              <TeamLogo team={null} size="md" />
             </div>
-            <TeamLogo team={match.team_a} size="md" />
-          </div>
+          )}
 
           {/* Center Score / Kickoff Column */}
           <div className="flex flex-col items-center justify-center text-center">
@@ -266,26 +281,41 @@ export function MatchCard({ match, nowMs }: MatchCardProps) {
           </div>
 
           {/* Team B */}
-          <div className="flex min-w-0 items-center justify-start gap-2.5 text-left sm:gap-3.5">
-            <TeamLogo team={match.team_b} size="md" />
-            <div className="min-w-0">
-              <p
-                className={`truncate text-sm font-extrabold sm:text-base ${
-                  teamAWon ? "text-text-muted" : "text-text-primary"
-                }`}
-              >
-                <span className="sm:hidden">
-                  {match.team_b?.acronym ?? "TBD"}
-                </span>
-                <span className="hidden sm:inline">
-                  {match.team_b?.name ?? "Chưa xác định"}
-                </span>
-              </p>
-              <p className="hidden font-mono text-[11px] font-medium text-text-muted sm:block">
-                {match.team_b?.acronym ?? "TBD"}
-              </p>
+          {match.team_b ? (
+            <Link
+              href={`/teams/${match.team_b.id}`}
+              onClick={(e) => e.stopPropagation()}
+              className="group/team flex min-w-0 items-center justify-start gap-2.5 rounded-lg py-0.5 text-left transition-colors sm:gap-3.5"
+            >
+              <TeamLogo team={match.team_b} size="md" />
+              <div className="min-w-0">
+                <p
+                  className={`truncate text-sm font-extrabold transition-colors group-hover/team:text-cs2-t sm:text-base ${
+                    teamAWon ? "text-text-muted" : "text-text-primary"
+                  }`}
+                >
+                  <span className="sm:hidden">{match.team_b.acronym}</span>
+                  <span className="hidden sm:inline">{match.team_b.name}</span>
+                </p>
+                <p className="hidden font-mono text-[11px] font-medium text-text-muted sm:block">
+                  {match.team_b.acronym}
+                </p>
+              </div>
+            </Link>
+          ) : (
+            <div className="flex min-w-0 items-center justify-start gap-2.5 text-left sm:gap-3.5">
+              <TeamLogo team={null} size="md" />
+              <div className="min-w-0">
+                <p className="truncate text-sm font-extrabold text-text-muted sm:text-base">
+                  <span className="sm:hidden">TBD</span>
+                  <span className="hidden sm:inline">Chưa xác định</span>
+                </p>
+                <p className="hidden font-mono text-[11px] font-medium text-text-muted sm:block">
+                  TBD
+                </p>
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </div>
 

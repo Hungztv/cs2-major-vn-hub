@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import {
   ChevronRight,
@@ -207,7 +208,11 @@ export function PlayoffsBracketClient({
 
       {/* Champion Callout (only shown if Grand Final finished and unhidden) */}
       {showChampionBanner && bracket.champion_team ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-cs2-t/50 bg-cs2-t/10 px-4 py-3.5">
+        <Link
+          href={`/teams/${bracket.champion_team.id}`}
+          onClick={(e) => e.stopPropagation()}
+          className="group/champ flex flex-wrap items-center justify-between gap-3 rounded-xl border border-cs2-t/50 bg-cs2-t/10 px-4 py-3.5 transition-colors hover:border-cs2-t"
+        >
           <div className="flex items-center gap-3">
             <span className="flex h-10 w-10 items-center justify-center rounded-lg border border-cs2-t/50 bg-bg-surface text-cs2-t">
               <Crown className="h-5 w-5" aria-hidden="true" />
@@ -216,13 +221,13 @@ export function PlayoffsBracketClient({
               <p className="text-xs font-medium text-cs2-t">
                 Nhà vô địch {tournament.short_name}
               </p>
-              <p className="text-base font-extrabold text-text-primary">
+              <p className="text-base font-extrabold text-text-primary transition-colors group-hover/champ:text-cs2-t">
                 {bracket.champion_team.name}
               </p>
             </div>
           </div>
           <TeamLogo team={bracket.champion_team} size="md" />
-        </div>
+        </Link>
       ) : null}
 
       {/* Mobile View (< lg): One-handed Round Switcher */}
@@ -506,6 +511,7 @@ function BracketMatchCard({
   isGrandFinal = false,
   showFeederHint = false,
 }: BracketMatchCardProps) {
+  const router = useRouter();
   const match = slot.match;
   const isLive = match?.status === "live";
   const isFinished = match?.status === "finished";
@@ -618,14 +624,26 @@ function BracketMatchCard({
         </div>
       </div>
 
-      {/* Clickable Match Body -> Watch Hub (/matches/[id]) */}
+      {/* Clickable Match Body -> Watch Hub (/matches/[id]); Team links stopPropagation cleanly */}
       {match ? (
-        <Link
-          href={`/matches/${match.id}`}
-          className="group block transition-colors hover:bg-bg-elevated/60 focus-visible:bg-bg-elevated/60"
+        <div
+          role="link"
+          tabIndex={0}
+          onClick={() => router.push(`/matches/${match.id}`)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              router.push(`/matches/${match.id}`);
+            }
+          }}
+          className="group block cursor-pointer transition-colors hover:bg-bg-elevated/60 focus-visible:bg-bg-elevated/60"
         >
           {bodyContent}
-          <div className="flex items-center justify-between border-t border-border-subtle/70 bg-bg-primary/35 px-3 py-1.5 text-[11px] text-text-muted">
+          <Link
+            href={`/matches/${match.id}`}
+            onClick={(e) => e.stopPropagation()}
+            className="flex items-center justify-between border-t border-border-subtle/70 bg-bg-primary/35 px-3 py-1.5 text-[11px] text-text-muted"
+          >
             <span className="truncate">
               {showFeederHint && slot.source_labels
                 ? `Nhánh: ${slot.source_labels[0].replace("Đội thắng ", "")} & ${slot.source_labels[1].replace("Đội thắng ", "")}`
@@ -639,8 +657,8 @@ function BracketMatchCard({
               className="h-3.5 w-3.5 shrink-0 text-text-muted transition-transform group-hover:translate-x-0.5 group-hover:text-cs2-t"
               aria-hidden="true"
             />
-          </div>
-        </Link>
+          </Link>
+        </div>
       ) : (
         <div>
           {bodyContent}
@@ -678,51 +696,60 @@ function TeamSlotRow({
         isWinner ? "bg-status-qualified/6" : ""
       }`}
     >
-      <div className="flex min-w-0 items-center gap-2.5">
-        {side.maskedBySpoiler ? (
-          <span
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-cs2-t/35 bg-bg-primary text-cs2-t/80"
-            aria-hidden="true"
-          >
-            <Lock className="h-3.5 w-3.5" />
-          </span>
-        ) : (
+      {side.team && !side.maskedBySpoiler ? (
+        <Link
+          href={`/teams/${side.team.id}`}
+          onClick={(e) => e.stopPropagation()}
+          className="group/team flex min-w-0 items-center gap-2.5"
+        >
           <TeamLogo team={side.team} size="sm" />
-        )}
-
-        <div className="min-w-0">
-          {side.team ? (
-            <>
-              <p
-                className={`truncate text-sm font-bold ${
-                  isLoser ? "text-text-muted" : "text-text-primary"
-                }`}
-              >
-                {side.team.name}
-              </p>
-              <p className="font-mono text-[10px] text-text-muted">
-                {side.team.acronym}
-              </p>
-            </>
-          ) : side.maskedBySpoiler ? (
-            <>
-              <p className="truncate text-xs font-semibold text-cs2-t/90 select-none">
-                {side.placeholderLabel}
-              </p>
-              <p className="text-[10px] text-text-muted select-none">
-                TBD · Đã ẩn để chống Spoiler
-              </p>
-            </>
+          <div className="min-w-0">
+            <p
+              className={`truncate text-sm font-bold transition-colors group-hover/team:text-cs2-t ${
+                isLoser ? "text-text-muted" : "text-text-primary"
+              }`}
+            >
+              {side.team.name}
+            </p>
+            <p className="font-mono text-[10px] text-text-muted">
+              {side.team.acronym}
+            </p>
+          </div>
+        </Link>
+      ) : (
+        <div className="flex min-w-0 items-center gap-2.5">
+          {side.maskedBySpoiler ? (
+            <span
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-cs2-t/35 bg-bg-primary text-cs2-t/80"
+              aria-hidden="true"
+            >
+              <Lock className="h-3.5 w-3.5" />
+            </span>
           ) : (
-            <>
-              <p className="truncate text-xs font-medium text-text-muted">
-                {side.placeholderLabel}
-              </p>
-              <p className="font-mono text-[10px] text-text-muted/70">TBD</p>
-            </>
+            <TeamLogo team={null} size="sm" />
           )}
+
+          <div className="min-w-0">
+            {side.maskedBySpoiler ? (
+              <>
+                <p className="truncate text-xs font-semibold text-cs2-t/90 select-none">
+                  {side.placeholderLabel}
+                </p>
+                <p className="text-[10px] text-text-muted select-none">
+                  TBD · Đã ẩn để chống Spoiler
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="truncate text-xs font-medium text-text-muted">
+                  {side.placeholderLabel}
+                </p>
+                <p className="font-mono text-[10px] text-text-muted/70">TBD</p>
+              </>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Score Box */}
       <div className="shrink-0">

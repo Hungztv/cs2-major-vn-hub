@@ -1,18 +1,91 @@
+"use client";
+
+import Image from "next/image";
+import { useState } from "react";
 import { TEAM_BRAND_COLORS } from "@/lib/mock-data";
 import type { Team } from "@/types/database";
 
 interface TeamLogoProps {
-  team: Pick<Team, "name" | "acronym"> | null;
-  size?: "sm" | "md" | "lg";
+  team:
+    | (Pick<Team, "name" | "acronym"> & { logo_url?: string | null })
+    | null;
+  logoUrl?: string | null;
+  size?: "sm" | "md" | "lg" | "xl";
 }
 
 const SIZE_CLASSES: Record<NonNullable<TeamLogoProps["size"]>, string> = {
   sm: "h-8 w-8 text-[10px]",
   md: "h-10 w-10 text-xs",
   lg: "h-12 w-12 text-sm",
+  xl: "h-20 w-20 text-lg sm:h-24 sm:w-24 sm:text-xl",
 };
 
-export function TeamLogo({ team, size = "md" }: TeamLogoProps) {
+const IMAGE_SIZES: Record<NonNullable<TeamLogoProps["size"]>, string> = {
+  sm: "32px",
+  md: "40px",
+  lg: "48px",
+  xl: "96px",
+};
+
+const PADDING_CLASSES: Record<NonNullable<TeamLogoProps["size"]>, string> = {
+  sm: "p-1",
+  md: "p-1",
+  lg: "p-1.5",
+  xl: "p-2.5",
+};
+
+function isConfiguredImageHost(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.toLowerCase();
+    return (
+      host === "cdn.pandascore.co" ||
+      host === "bo3.gg" ||
+      host.endsWith(".bo3.gg")
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isValidImageUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+export function TeamLogo({ team, logoUrl, size = "md" }: TeamLogoProps) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+
+  const rawUrl = (logoUrl ?? team?.logo_url)?.trim() || null;
+  const validLogoUrl = rawUrl && isValidImageUrl(rawUrl) ? rawUrl : null;
+  const showImage = Boolean(validLogoUrl && failedUrl !== validLogoUrl);
+
+  const label = team?.name ?? "Chưa xác định";
+
+  if (showImage && validLogoUrl) {
+    return (
+      <div
+        className={`relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border-subtle/70 bg-bg-elevated/60 select-none ${SIZE_CLASSES[size]}`}
+        title={label}
+      >
+        <Image
+          src={validLogoUrl}
+          alt={label}
+          fill
+          sizes={IMAGE_SIZES[size]}
+          unoptimized={!isConfiguredImageHost(validLogoUrl)}
+          className={`object-contain ${PADDING_CLASSES[size]}`}
+          onError={() => setFailedUrl(validLogoUrl)}
+        />
+      </div>
+    );
+  }
+
   const acronym = team?.acronym ?? "TBD";
   const palette = TEAM_BRAND_COLORS[acronym] ?? {
     bg: "#202531",
@@ -23,8 +96,8 @@ export function TeamLogo({ team, size = "md" }: TeamLogoProps) {
   return (
     <div
       className={`relative inline-flex shrink-0 items-center justify-center select-none ${SIZE_CLASSES[size]}`}
-      aria-label={team?.name ?? "Chưa xác định"}
-      title={team?.name ?? "Chưa xác định"}
+      aria-label={label}
+      title={label}
     >
       <svg
         viewBox="0 0 40 40"

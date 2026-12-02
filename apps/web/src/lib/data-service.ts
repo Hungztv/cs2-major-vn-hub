@@ -1,5 +1,11 @@
 import { cache } from "react";
 import {
+  fetchPandaScorePlayerDetail,
+  fetchPandaScoreTeamRoster,
+  type NormalizedPlayerDetail,
+  type NormalizedTeamPlayer,
+} from "@/lib/adapters/pandascore";
+import {
   getMatchByIdOrSlug as getMockMatchByIdOrSlug,
   HYDRATED_MATCHES,
   MOCK_PLAYOFFS_BRACKET,
@@ -1000,3 +1006,382 @@ export const getPlayoffsBracket = cache(async (): Promise<PlayoffsDataset> => {
     source: hub.source,
   };
 });
+
+export interface TeamRecentStats {
+  wins: number;
+  losses: number;
+  matches_played: number;
+  maps_won: number;
+  maps_lost: number;
+  win_rate: number;
+  recent_form: Array<"W" | "L">;
+}
+
+export interface TeamWithRoster {
+  team: Team;
+  players: NormalizedTeamPlayer[];
+  matches: MatchWithRelations[];
+  stats: TeamRecentStats;
+  roster_source: "pandascore" | "cache" | "mock" | "unavailable";
+}
+
+interface CachedTeamRosterPayload {
+  players: NormalizedTeamPlayer[];
+  logo_url: string | null;
+  country_code: string | null;
+}
+
+const TEAM_ROSTER_TTL_SECONDS = 86_400; // 24 hours
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function getTeamRosterCacheKey(identifier: string): string {
+  return `cs2:team:roster:v1:${identifier}`;
+}
+
+function getPlayerDetailCacheKey(playerId: string): string {
+  return `cs2:player:detail:v1:${playerId}`;
+}
+
+const MOCK_ROSTERS_BY_ACRONYM: Readonly<
+  Record<string, readonly Omit<NormalizedTeamPlayer, "pandascore_id" | "active">[]>
+> = {
+  NAVI: [
+    { id: "mock-navi-aleksib", name: "Aleksib", first_name: "Aleksi", last_name: "Virolainen", nationality: "FI", age: 29, birthday: "1997-03-30", role: "IGL", image_url: null },
+    { id: "mock-navi-jl", name: "jL", first_name: "Justinas", last_name: "Lekavicius", nationality: "LT", age: 26, birthday: "1999-09-29", role: "Rifler", image_url: null },
+    { id: "mock-navi-b1t", name: "b1t", first_name: "Valerii", last_name: "Vakhovskyi", nationality: "UA", age: 23, birthday: "2003-01-05", role: "Rifler", image_url: null },
+    { id: "mock-navi-im", name: "iM", first_name: "Mihai", last_name: "Ivan", nationality: "RO", age: 26, birthday: "1999-07-29", role: "Entry", image_url: null },
+    { id: "mock-navi-w0nderful", name: "w0nderful", first_name: "Ihor", last_name: "Zhdanov", nationality: "UA", age: 21, birthday: "2004-12-14", role: "AWPer", image_url: null },
+  ],
+  VIT: [
+    { id: "mock-vit-apex", name: "apEX", first_name: "Dan", last_name: "Madesclaire", nationality: "FR", age: 33, birthday: "1993-02-22", role: "IGL", image_url: null },
+    { id: "mock-vit-zywoo", name: "ZywOo", first_name: "Mathieu", last_name: "Herbaut", nationality: "FR", age: 26, birthday: "2000-11-09", role: "AWPer", image_url: null },
+    { id: "mock-vit-flamez", name: "flameZ", first_name: "Shahar", last_name: "Shushan", nationality: "IL", age: 23, birthday: "2003-06-22", role: "Entry", image_url: null },
+    { id: "mock-vit-mezii", name: "mezii", first_name: "William", last_name: "Merriman", nationality: "GB", age: 28, birthday: "1998-10-15", role: "Support", image_url: null },
+    { id: "mock-vit-ropz", name: "ropz", first_name: "Robin", last_name: "Kool", nationality: "EE", age: 26, birthday: "1999-12-22", role: "Lurker", image_url: null },
+  ],
+  TS: [
+    { id: "mock-ts-chopper", name: "chopper", first_name: "Leonid", last_name: "Vishnyakov", nationality: "RU", age: 29, birthday: "1997-02-04", role: "IGL", image_url: null },
+    { id: "mock-ts-donk", name: "donk", first_name: "Danil", last_name: "Kryshkovets", nationality: "RU", age: 19, birthday: "2007-01-25", role: "Entry", image_url: null },
+    { id: "mock-ts-sh1ro", name: "sh1ro", first_name: "Dmitry", last_name: "Sokolov", nationality: "RU", age: 25, birthday: "2001-07-15", role: "AWPer", image_url: null },
+    { id: "mock-ts-magixx", name: "magixx", first_name: "Boris", last_name: "Vorobiev", nationality: "RU", age: 23, birthday: "2003-06-03", role: "Support", image_url: null },
+    { id: "mock-ts-zont1x", name: "zont1x", first_name: "Myroslav", last_name: "Plakhotia", nationality: "UA", age: 21, birthday: "2005-07-20", role: "Rifler", image_url: null },
+  ],
+  FAZE: [
+    { id: "mock-faze-karrigan", name: "karrigan", first_name: "Finn", last_name: "Andersen", nationality: "DK", age: 36, birthday: "1990-04-14", role: "IGL", image_url: null },
+    { id: "mock-faze-rain", name: "rain", first_name: "Håvard", last_name: "Nygaard", nationality: "NO", age: 32, birthday: "1994-08-27", role: "Entry", image_url: null },
+    { id: "mock-faze-broky", name: "broky", first_name: "Helvijs", last_name: "Saukants", nationality: "LV", age: 25, birthday: "2001-02-14", role: "AWPer", image_url: null },
+    { id: "mock-faze-frozen", name: "frozen", first_name: "David", last_name: "Čerňanský", nationality: "SK", age: 24, birthday: "2002-07-18", role: "Rifler", image_url: null },
+    { id: "mock-faze-elige", name: "EliGE", first_name: "Jonathan", last_name: "Jablonowski", nationality: "US", age: 29, birthday: "1997-07-16", role: "Rifler", image_url: null },
+  ],
+  G2: [
+    { id: "mock-g2-snax", name: "Snax", first_name: "Janusz", last_name: "Pogorzelski", nationality: "PL", age: 33, birthday: "1993-07-05", role: "IGL", image_url: null },
+    { id: "mock-g2-hunter", name: "huNter-", first_name: "Nemanja", last_name: "Kovač", nationality: "BA", age: 30, birthday: "1996-01-03", role: "Rifler", image_url: null },
+    { id: "mock-g2-malbsmd", name: "malbsMd", first_name: "Mario", last_name: "Samayoa", nationality: "GT", age: 24, birthday: "2002-10-08", role: "Entry", image_url: null },
+    { id: "mock-g2-heavygod", name: "HeavyGod", first_name: "Nikita", last_name: "Martynenko", nationality: "IL", age: 24, birthday: "2002-04-28", role: "Rifler", image_url: null },
+    { id: "mock-g2-m0nesy", name: "m0NESY", first_name: "Ilya", last_name: "Osipov", nationality: "RU", age: 21, birthday: "2005-05-01", role: "AWPer", image_url: null },
+  ],
+  MOUZ: [
+    { id: "mock-mouz-brollan", name: "Brollan", first_name: "Ludvig", last_name: "Brolin", nationality: "SE", age: 24, birthday: "2002-06-17", role: "IGL", image_url: null },
+    { id: "mock-mouz-torzsi", name: "torzsi", first_name: "Ádám", last_name: "Torzsás", nationality: "HU", age: 24, birthday: "2002-05-17", role: "AWPer", image_url: null },
+    { id: "mock-mouz-jimpphat", name: "Jimpphat", first_name: "Jimi", last_name: "Salo", nationality: "FI", age: 20, birthday: "2006-09-09", role: "Lurker", image_url: null },
+    { id: "mock-mouz-xertion", name: "xertioN", first_name: "Dorian", last_name: "Berman", nationality: "IL", age: 22, birthday: "2004-07-23", role: "Entry", image_url: null },
+    { id: "mock-mouz-spinx", name: "Spinx", first_name: "Lotan", last_name: "Giladi", nationality: "IL", age: 26, birthday: "2000-09-13", role: "Rifler", image_url: null },
+  ],
+  MGLZ: [
+    { id: "mock-mglz-blitz", name: "bLitz", first_name: "Garidmagnai", last_name: "Byambasuren", nationality: "MN", age: 25, birthday: "2001-08-29", role: "IGL", image_url: null },
+    { id: "mock-mglz-techno", name: "Techno4K", first_name: "Sodbayar", last_name: "Munkhbold", nationality: "MN", age: 21, birthday: "2005-06-21", role: "Rifler", image_url: null },
+    { id: "mock-mglz-910", name: "910", first_name: "Usukhbayar", last_name: "Banzragch", nationality: "MN", age: 24, birthday: "2002-08-27", role: "AWPer", image_url: null },
+    { id: "mock-mglz-mzinho", name: "mzinho", first_name: "Ayush", last_name: "Batbold", nationality: "MN", age: 19, birthday: "2007-06-28", role: "Entry", image_url: null },
+    { id: "mock-mglz-senzu", name: "Senzu", first_name: "Azbayar", last_name: "Munkhbold", nationality: "MN", age: 20, birthday: "2006-09-10", role: "Rifler", image_url: null },
+  ],
+};
+
+function getMockRosterForTeam(team: Team): NormalizedTeamPlayer[] {
+  const key = team.acronym.toUpperCase();
+  const matched =
+    MOCK_ROSTERS_BY_ACRONYM[key] ??
+    (key === "SPIRIT" ? MOCK_ROSTERS_BY_ACRONYM.TS : undefined) ??
+    (key === "MONGOLZ" ? MOCK_ROSTERS_BY_ACRONYM.MGLZ : undefined);
+
+  if (!matched) return [];
+
+  return matched.map((p) => ({
+    ...p,
+    pandascore_id: null,
+    active: true,
+  }));
+}
+
+function findMockPlayerById(playerId: string): NormalizedPlayerDetail | null {
+  for (const [acronym, roster] of Object.entries(MOCK_ROSTERS_BY_ACRONYM)) {
+    const found = roster.find((p) => p.id === playerId);
+    if (!found) continue;
+    const mockTeam =
+      MOCK_SWISS_STANDINGS.find((s) => s.team.acronym.toUpperCase() === acronym)
+        ?.team ?? null;
+    return {
+      ...found,
+      pandascore_id: null,
+      active: true,
+      slug: found.name.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+      current_team: mockTeam
+        ? {
+            pandascore_id: mockTeam.pandascore_id ?? 0,
+            slug: mockTeam.slug,
+            name: mockTeam.name,
+            acronym: mockTeam.acronym,
+            country_code: mockTeam.country_code,
+            logo_url: mockTeam.logo_url,
+          }
+        : null,
+    };
+  }
+  return null;
+}
+
+function computeTeamStats(
+  teamId: string,
+  teamMatches: MatchWithRelations[],
+): TeamRecentStats {
+  const finished = teamMatches
+    .filter((m) => m.status === "finished" && m.team_a && m.team_b)
+    .sort((a, b) => Date.parse(b.scheduled_at) - Date.parse(a.scheduled_at));
+
+  let wins = 0;
+  let losses = 0;
+  let mapsWon = 0;
+  let mapsLost = 0;
+  const recentForm: Array<"W" | "L"> = [];
+
+  for (const m of finished) {
+    const isTeamA = m.team_a_id === teamId;
+    const teamScore = isTeamA ? m.team_a_score : m.team_b_score;
+    const oppScore = isTeamA ? m.team_b_score : m.team_a_score;
+
+    const won = m.winner_id
+      ? m.winner_id === teamId
+      : teamScore > oppScore;
+
+    if (won) {
+      wins += 1;
+      if (recentForm.length < 5) recentForm.push("W");
+    } else {
+      losses += 1;
+      if (recentForm.length < 5) recentForm.push("L");
+    }
+
+    mapsWon += Math.max(0, teamScore);
+    mapsLost += Math.max(0, oppScore);
+  }
+
+  const matchesPlayed = wins + losses;
+  const winRate =
+    matchesPlayed > 0 ? Math.round((wins / matchesPlayed) * 100) : 0;
+
+  return {
+    wins,
+    losses,
+    matches_played: matchesPlayed,
+    maps_won: mapsWon,
+    maps_lost: mapsLost,
+    win_rate: winRate,
+    recent_form: recentForm,
+  };
+}
+
+/**
+ * Fetches team profile, 5-player roster (cached 24h via Redis + PandaScore API),
+ * recent matches from DB/cache, and W-L statistics with graceful fallback for mock data.
+ */
+export const getTeamWithRoster = cache(
+  async (teamId: string): Promise<TeamWithRoster | null> => {
+    const cleanId = teamId.trim();
+    if (!cleanId) return null;
+
+    const dataset = await getMatches();
+
+    // 1. Locate team from hydrated matches first
+    let team: Team | null = null;
+    for (const m of dataset.matches) {
+      if (m.team_a && (m.team_a.id === cleanId || m.team_a.slug === cleanId)) {
+        team = m.team_a;
+        break;
+      }
+      if (m.team_b && (m.team_b.id === cleanId || m.team_b.slug === cleanId)) {
+        team = m.team_b;
+        break;
+      }
+    }
+
+    // 2. Fallback to direct Supabase teams table lookup if not in recent 250 matches
+    if (!team && isSupabaseConfigured()) {
+      const supabase = getSupabasePublicClient();
+      if (supabase) {
+        try {
+          const query = UUID_PATTERN.test(cleanId)
+            ? supabase.from("teams").select(TEAM_COLUMNS).eq("id", cleanId).maybeSingle()
+            : supabase.from("teams").select(TEAM_COLUMNS).eq("slug", cleanId).maybeSingle();
+          const { data } = await query;
+          if (data) {
+            team = data as Team;
+          }
+        } catch (err) {
+          console.warn("[data-service] Team lookup fallback failed:", err);
+        }
+      }
+    }
+
+    // 3. Graceful fallback to mock teams (e.g. when viewing mock standings/bracket)
+    let isMockTeam = dataset.source === "mock";
+    if (!team) {
+      const fromMockStandings = MOCK_SWISS_STANDINGS.find(
+        (s) => s.team.id === cleanId || s.team.slug === cleanId,
+      )?.team;
+      if (fromMockStandings) {
+        team = fromMockStandings;
+        isMockTeam = true;
+      }
+    }
+    if (!team) {
+      for (const m of HYDRATED_MATCHES) {
+        if (m.team_a && (m.team_a.id === cleanId || m.team_a.slug === cleanId)) {
+          team = m.team_a;
+          isMockTeam = true;
+          break;
+        }
+        if (m.team_b && (m.team_b.id === cleanId || m.team_b.slug === cleanId)) {
+          team = m.team_b;
+          isMockTeam = true;
+          break;
+        }
+      }
+    }
+
+    if (!team) return null;
+
+    // 4. Gather team's matches from current dataset (or mock matches if mock team)
+    const matchPool = isMockTeam
+      ? HYDRATED_MATCHES
+      : dataset.matches;
+
+    const teamMatches = matchPool
+      .filter((m) => m.team_a_id === team.id || m.team_b_id === team.id)
+      .sort((a, b) => {
+        const rank = (status: MatchWithRelations["status"]): number => {
+          if (status === "live") return 0;
+          if (status === "scheduled") return 1;
+          return 2;
+        };
+        const rDiff = rank(a.status) - rank(b.status);
+        if (rDiff !== 0) return rDiff;
+        if (a.status === "scheduled") {
+          return Date.parse(a.scheduled_at) - Date.parse(b.scheduled_at);
+        }
+        return Date.parse(b.scheduled_at) - Date.parse(a.scheduled_at);
+      });
+
+    const stats = computeTeamStats(team.id, teamMatches);
+
+    // 5. Fetch roster with 24-hour Redis cache
+    let players: NormalizedTeamPlayer[] = [];
+    let rosterSource: TeamWithRoster["roster_source"] = "unavailable";
+    let enrichedTeam: Team = team;
+
+    const externalId = team.pandascore_id ? String(team.pandascore_id) : null;
+    if (externalId) {
+      const cacheKey = getTeamRosterCacheKey(externalId);
+      const cachedRoster = await cacheGet<CachedTeamRosterPayload>(cacheKey);
+
+      if (cachedRoster) {
+        players = cachedRoster.players;
+        rosterSource = "cache";
+        enrichedTeam = {
+          ...team,
+          logo_url: team.logo_url ?? cachedRoster.logo_url,
+          country_code: team.country_code ?? cachedRoster.country_code,
+        };
+      } else {
+        try {
+          const fetched = await fetchPandaScoreTeamRoster(externalId);
+          if (fetched) {
+            players = fetched.players;
+            rosterSource = "pandascore";
+            enrichedTeam = {
+              ...team,
+              logo_url: team.logo_url ?? fetched.logo_url,
+              country_code: team.country_code ?? fetched.country_code,
+            };
+            await cacheSet<CachedTeamRosterPayload>(
+              cacheKey,
+              {
+                players: fetched.players,
+                logo_url: fetched.logo_url,
+                country_code: fetched.country_code,
+              },
+              TEAM_ROSTER_TTL_SECONDS,
+            );
+          }
+        } catch (err) {
+          console.warn(
+            `[data-service] PandaScore roster fetch failed for team ${externalId}:`,
+            err,
+          );
+        }
+      }
+    }
+
+    // 6. Graceful mock roster fallback if PandaScore unavailable or mock data
+    if (players.length === 0) {
+      const mockRoster = getMockRosterForTeam(enrichedTeam);
+      if (mockRoster.length > 0) {
+        players = mockRoster;
+        rosterSource = "mock";
+      }
+    }
+
+    return {
+      team: enrichedTeam,
+      players,
+      matches: teamMatches,
+      stats,
+      roster_source: rosterSource,
+    };
+  },
+);
+
+/**
+ * Fetches detailed information for a single player (cached 24h in Redis)
+ * with graceful fallback for mock player IDs.
+ */
+export const getPlayerDetail = cache(
+  async (playerId: string): Promise<NormalizedPlayerDetail | null> => {
+    const cleanId = playerId.trim();
+    if (!cleanId) return null;
+
+    if (cleanId.startsWith("mock-")) {
+      return findMockPlayerById(cleanId);
+    }
+
+    const cacheKey = getPlayerDetailCacheKey(cleanId);
+    const cached = await cacheGet<NormalizedPlayerDetail>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
+    try {
+      const detail = await fetchPandaScorePlayerDetail(cleanId);
+      if (detail) {
+        await cacheSet(cacheKey, detail, TEAM_ROSTER_TTL_SECONDS);
+        return detail;
+      }
+    } catch (err) {
+      console.warn(
+        `[data-service] PandaScore player detail fetch failed for ${cleanId}:`,
+        err,
+      );
+    }
+
+    return null;
+  },
+);

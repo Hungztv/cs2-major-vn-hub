@@ -421,21 +421,37 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
 
         {/* Scoreboard Row */}
         <div className="mt-4 grid grid-cols-[1fr_auto_1fr] items-center gap-3">
-          <div className="flex min-w-0 items-center justify-end gap-3 text-right">
-            <div className="min-w-0">
-              <p
-                className={`truncate text-sm font-bold sm:text-lg ${
-                  teamBWon ? "text-text-secondary" : "text-text-primary"
-                }`}
-              >
-                {match.team_a?.name ?? "Chưa xác định"}
-              </p>
-              <p className="text-xs text-text-muted">
-                {match.team_a?.region ?? "Europe"}
-              </p>
+          {match.team_a ? (
+            <Link
+              href={`/teams/${match.team_a.id}`}
+              onClick={(e) => e.stopPropagation()}
+              className="group/team flex min-w-0 items-center justify-end gap-3 text-right"
+            >
+              <div className="min-w-0">
+                <p
+                  className={`truncate text-sm font-bold transition-colors group-hover/team:text-cs2-t sm:text-lg ${
+                    teamBWon ? "text-text-secondary" : "text-text-primary"
+                  }`}
+                >
+                  {match.team_a.name}
+                </p>
+                <p className="text-xs text-text-muted">
+                  {match.team_a.region ?? "Europe"}
+                </p>
+              </div>
+              <TeamLogo team={match.team_a} size="lg" />
+            </Link>
+          ) : (
+            <div className="flex min-w-0 items-center justify-end gap-3 text-right">
+              <div className="min-w-0">
+                <p className="truncate text-sm font-bold text-text-secondary sm:text-lg">
+                  Chưa xác định
+                </p>
+                <p className="text-xs text-text-muted">TBD</p>
+              </div>
+              <TeamLogo team={null} size="lg" />
             </div>
-            <TeamLogo team={match.team_a} size="lg" />
-          </div>
+          )}
 
           <div className="flex flex-col items-center gap-1.5 px-2">
             {hasScore ? (
@@ -495,21 +511,37 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
             )}
           </div>
 
-          <div className="flex min-w-0 items-center justify-start gap-3 text-left">
-            <TeamLogo team={match.team_b} size="lg" />
-            <div className="min-w-0">
-              <p
-                className={`truncate text-sm font-bold sm:text-lg ${
-                  teamAWon ? "text-text-secondary" : "text-text-primary"
-                }`}
-              >
-                {match.team_b?.name ?? "Chưa xác định"}
-              </p>
-              <p className="text-xs text-text-muted">
-                {match.team_b?.region ?? "Europe"}
-              </p>
+          {match.team_b ? (
+            <Link
+              href={`/teams/${match.team_b.id}`}
+              onClick={(e) => e.stopPropagation()}
+              className="group/team flex min-w-0 items-center justify-start gap-3 text-left"
+            >
+              <TeamLogo team={match.team_b} size="lg" />
+              <div className="min-w-0">
+                <p
+                  className={`truncate text-sm font-bold transition-colors group-hover/team:text-cs2-t sm:text-lg ${
+                    teamAWon ? "text-text-secondary" : "text-text-primary"
+                  }`}
+                >
+                  {match.team_b.name}
+                </p>
+                <p className="text-xs text-text-muted">
+                  {match.team_b.region ?? "Europe"}
+                </p>
+              </div>
+            </Link>
+          ) : (
+            <div className="flex min-w-0 items-center justify-start gap-3 text-left">
+              <TeamLogo team={null} size="lg" />
+              <div className="min-w-0">
+                <p className="truncate text-sm font-bold text-text-secondary sm:text-lg">
+                  Chưa xác định
+                </p>
+                <p className="text-xs text-text-muted">TBD</p>
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
         {/* Map-by-Map Breakdown */}
