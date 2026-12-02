@@ -10,6 +10,7 @@ export const CACHE_KEYS = {
   matchesAll: "cs2vn:matches:all:v1",
   matchById: (id: string) => `cs2vn:match:${id}:v1`,
   standings: "cs2vn:standings:swiss:v1",
+  playoffs: "cs2vn:standings:playoffs:v1",
   twitchAppToken: "cs2vn:twitch:app-token:v1",
 } as const;
 

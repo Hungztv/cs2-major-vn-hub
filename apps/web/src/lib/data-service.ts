@@ -2,6 +2,7 @@ import { cache } from "react";
 import {
   getMatchByIdOrSlug as getMockMatchByIdOrSlug,
   HYDRATED_MATCHES,
+  MOCK_PLAYOFFS_BRACKET,
   MOCK_SWISS_STANDINGS,
   MOCK_TOURNAMENT,
 } from "@/lib/mock-data";
@@ -21,6 +22,8 @@ import type {
   Match,
   MatchStream,
   MatchWithRelations,
+  PlayoffsBracket,
+  PlayoffsSlot,
   StreamWithCaster,
   SwissRecordBucket,
   SwissStandingEntry,
@@ -37,6 +40,12 @@ export interface MatchesDataset {
 export interface StandingsDataset {
   tournament: Tournament;
   standings: SwissStandingEntry[];
+  source: "supabase" | "cache" | "mock";
+}
+
+export interface PlayoffsDataset {
+  tournament: Tournament;
+  bracket: PlayoffsBracket;
   source: "supabase" | "cache" | "mock";
 }
 
@@ -280,28 +289,66 @@ export const getMatchById = cache(
       return found;
     }
 
-    // Also allow mock match IDs if DB hasn't been seeded yet
-    if (dataset.source === "mock") {
-      return getMockMatchByIdOrSlug(idOrSlug);
+    // Allow mock matches (including fallback Playoffs matches) if not present in DB
+    const mockFallback = getMockMatchByIdOrSlug(idOrSlug);
+    if (mockFallback) {
+      return mockFallback;
     }
 
     return null;
   },
 );
 
+const VALID_SWISS_BUCKETS: ReadonlySet<string> = new Set<SwissRecordBucket>([
+  "3-0",
+  "3-1",
+  "3-2",
+  "2-0",
+  "2-1",
+  "2-2",
+  "1-0",
+  "1-1",
+  "1-2",
+  "0-1",
+  "0-2",
+  "0-3",
+  "0-0",
+]);
+
 function mapWinsLossesToBucket(wins: number, losses: number): SwissRecordBucket {
-  if (wins >= 3) return "3-0";
-  if (losses >= 3) return "0-3";
-  if (wins >= losses) return "2-1";
-  return "1-2";
+  const clampedW = Math.max(0, Math.min(3, wins));
+  const clampedL = Math.max(0, Math.min(3, losses));
+  const candidate = `${clampedW}-${clampedL}`;
+  if (VALID_SWISS_BUCKETS.has(candidate)) {
+    return candidate as SwissRecordBucket;
+  }
+  if (clampedW >= 3) return "3-2";
+  if (clampedL >= 3) return "0-3";
+  return "0-0";
+}
+
+function selectActiveSwissMatches(
+  matches: MatchWithRelations[],
+): MatchWithRelations[] {
+  const eliminationMatches = matches.filter((m) => m.stage === "elimination");
+  if (eliminationMatches.some((m) => m.status === "finished")) {
+    return eliminationMatches;
+  }
+  const openingMatches = matches.filter((m) => m.stage === "opening");
+  if (openingMatches.some((m) => m.status === "finished")) {
+    return openingMatches;
+  }
+  return [];
 }
 
 function buildSwissStandingsFromMatches(
   matches: MatchWithRelations[],
 ): SwissStandingEntry[] {
-  const finishedMatches = matches.filter(
-    (m) => m.status === "finished" && m.team_a && m.team_b,
-  );
+  const swissStageMatches = selectActiveSwissMatches(matches);
+  const finishedMatches = swissStageMatches
+    .filter((m) => m.status === "finished" && m.team_a && m.team_b)
+    .sort((a, b) => Date.parse(a.scheduled_at) - Date.parse(b.scheduled_at));
+
   if (finishedMatches.length === 0) {
     return [];
   }
@@ -313,6 +360,7 @@ function buildSwissStandingsFromMatches(
     mapsWon: number;
     mapsLost: number;
     roundDiff: number;
+    opponentIds: string[];
     recent: SwissStandingEntry["recent_opponents"];
   }
 
@@ -327,6 +375,7 @@ function buildSwissStandingsFromMatches(
       mapsWon: 0,
       mapsLost: 0,
       roundDiff: 0,
+      opponentIds: [],
       recent: [],
     };
     accByTeam.set(team.id, created);
@@ -340,7 +389,7 @@ function buildSwissStandingsFromMatches(
 
     const aWon = m.winner_id
       ? m.winner_id === m.team_a.id
-      : m.team_a_score > m.team_b_score;
+      : m.team_a_score >= m.team_b_score;
 
     if (aWon) {
       a.wins += 1;
@@ -350,31 +399,44 @@ function buildSwissStandingsFromMatches(
       a.losses += 1;
     }
 
-    a.mapsWon += m.team_a_score;
-    a.mapsLost += m.team_b_score;
-    b.mapsWon += m.team_b_score;
-    b.mapsLost += m.team_a_score;
+    a.opponentIds.push(m.team_b.id);
+    b.opponentIds.push(m.team_a.id);
 
-    let mapDiffA = 0;
-    for (const map of m.map_scores) {
-      mapDiffA += map.team_a_rounds - map.team_b_rounds;
+    // Derive map wins/losses (fallback to finished map_scores if aggregate score missing)
+    let mapsA = m.team_a_score;
+    let mapsB = m.team_b_score;
+    if (mapsA === 0 && mapsB === 0 && m.map_scores.length > 0) {
+      for (const map of m.map_scores) {
+        if (map.team_a_rounds > map.team_b_rounds) mapsA += 1;
+        else if (map.team_b_rounds > map.team_a_rounds) mapsB += 1;
+      }
     }
-    a.roundDiff += mapDiffA;
-    b.roundDiff -= mapDiffA;
 
-    const scoreStr =
+    a.mapsWon += mapsA;
+    a.mapsLost += mapsB;
+    b.mapsWon += mapsB;
+    b.mapsLost += mapsA;
+
+    let roundDiffA = 0;
+    for (const map of m.map_scores) {
+      roundDiffA += map.team_a_rounds - map.team_b_rounds;
+    }
+    a.roundDiff += roundDiffA;
+    b.roundDiff -= roundDiffA;
+
+    const scoreStrA =
       m.best_of === 1 && m.map_scores[0]
         ? `${m.map_scores[0].team_a_rounds}-${m.map_scores[0].team_b_rounds}`
-        : `${m.team_a_score}-${m.team_b_score}`;
+        : `${mapsA}-${mapsB}`;
     const scoreStrB =
       m.best_of === 1 && m.map_scores[0]
         ? `${m.map_scores[0].team_b_rounds}-${m.map_scores[0].team_a_rounds}`
-        : `${m.team_b_score}-${m.team_a_score}`;
+        : `${mapsB}-${mapsA}`;
 
     a.recent.push({
       opponent_acronym: m.team_b.acronym,
       result: aWon ? "W" : "L",
-      score: scoreStr,
+      score: scoreStrA,
     });
     b.recent.push({
       opponent_acronym: m.team_a.acronym,
@@ -383,15 +445,32 @@ function buildSwissStandingsFromMatches(
     });
   }
 
+  // Ensure any team scheduled/live in this Swiss stage also appears in standings
+  for (const m of swissStageMatches) {
+    if (m.status === "canceled") continue;
+    if (m.team_a) ensureTeam(m.team_a);
+    if (m.team_b) ensureTeam(m.team_b);
+  }
+
   return Array.from(accByTeam.values())
     .map<SwissStandingEntry>((item) => {
       const bucket = mapWinsLossesToBucket(item.wins, item.losses);
       const status =
-        bucket === "3-0"
+        item.wins >= 3
           ? "qualified"
-          : bucket === "0-3"
+          : item.losses >= 3
             ? "eliminated"
             : "contending";
+
+      // Buchholz tie-breaker: sum of (opponent wins - opponent losses)
+      let buchholz = 0;
+      for (const oppId of item.opponentIds) {
+        const opp = accByTeam.get(oppId);
+        if (opp) {
+          buchholz += opp.wins - opp.losses;
+        }
+      }
+
       return {
         team: item.team,
         bucket,
@@ -400,20 +479,25 @@ function buildSwissStandingsFromMatches(
         maps_won: item.mapsWon,
         maps_lost: item.mapsLost,
         round_diff: item.roundDiff,
-        buchholz: 0,
+        buchholz,
         status,
-        recent_opponents: item.recent.slice(-3),
+        recent_opponents: item.recent.slice(-5),
       };
     })
     .sort((a, b) => {
       if (b.wins !== a.wins) return b.wins - a.wins;
       if (a.losses !== b.losses) return a.losses - b.losses;
-      return b.round_diff - a.round_diff;
+      if (b.buchholz !== a.buchholz) return b.buchholz - a.buchholz;
+      const mapDiffA = a.maps_won - a.maps_lost;
+      const mapDiffB = b.maps_won - b.maps_lost;
+      if (mapDiffB !== mapDiffA) return mapDiffB - mapDiffA;
+      if (b.round_diff !== a.round_diff) return b.round_diff - a.round_diff;
+      return a.team.name.localeCompare(b.team.name);
     });
 }
 
 /**
- * Fetches Swiss standings from cache -> derived Supabase data -> Mock Data fallback.
+ * Fetches Swiss standings from cache -> derived Supabase Swiss matches -> Mock Data fallback.
  */
 export const getStandings = cache(async (): Promise<StandingsDataset> => {
   const cached = await cacheGet<StandingsDataset>(CACHE_KEYS.standings);
@@ -445,5 +529,184 @@ export const getStandings = cache(async (): Promise<StandingsDataset> => {
     source: "supabase",
   };
   await cacheSet(CACHE_KEYS.standings, result, CACHE_TTL_SECONDS.standings);
+  return result;
+});
+
+function classifyPlayoffsMatch(
+  match: MatchWithRelations,
+): "quarterfinals" | "semifinals" | "grand_final" | null {
+  const haystack = `${match.round_label ?? ""} ${match.slug}`.toLowerCase();
+  if (
+    haystack.includes("grand final") ||
+    haystack.includes("grand-final") ||
+    haystack.includes("chung kết") ||
+    /\bgf\b/.test(haystack)
+  ) {
+    return "grand_final";
+  }
+  if (
+    haystack.includes("semi") ||
+    haystack.includes("bán kết") ||
+    /\bsf\d?\b/.test(haystack)
+  ) {
+    return "semifinals";
+  }
+  if (
+    haystack.includes("quarter") ||
+    haystack.includes("tứ kết") ||
+    /\bqf\d?\b/.test(haystack)
+  ) {
+    return "quarterfinals";
+  }
+  if (haystack.includes("final")) {
+    return "grand_final";
+  }
+  return null;
+}
+
+function buildPlayoffsBracketFromMatches(
+  matches: MatchWithRelations[],
+): PlayoffsBracket | null {
+  const playoffsMatches = matches
+    .filter((m) => m.stage === "playoffs" && m.status !== "canceled")
+    .sort((a, b) => Date.parse(a.scheduled_at) - Date.parse(b.scheduled_at));
+
+  if (playoffsMatches.length === 0) {
+    return null;
+  }
+
+  const qfMatches: MatchWithRelations[] = [];
+  const sfMatches: MatchWithRelations[] = [];
+  let gfMatch: MatchWithRelations | null = null;
+  const unclassified: MatchWithRelations[] = [];
+
+  for (const m of playoffsMatches) {
+    const kind = classifyPlayoffsMatch(m);
+    if (kind === "grand_final" && !gfMatch) {
+      gfMatch = m;
+    } else if (kind === "semifinals" && sfMatches.length < 2) {
+      sfMatches.push(m);
+    } else if (kind === "quarterfinals" && qfMatches.length < 4) {
+      qfMatches.push(m);
+    } else {
+      unclassified.push(m);
+    }
+  }
+
+  // Fill remaining slots chronologically from unclassified playoffs matches
+  for (const m of unclassified) {
+    if (qfMatches.length < 4) {
+      qfMatches.push(m);
+    } else if (sfMatches.length < 2) {
+      sfMatches.push(m);
+    } else if (!gfMatch) {
+      gfMatch = m;
+    }
+  }
+
+  const quarterfinals: PlayoffsSlot[] = (["QF1", "QF2", "QF3", "QF4"] as const).map(
+    (slotId, idx) => ({
+      slot_id: slotId,
+      round: "quarterfinals",
+      label: `Tứ kết ${idx + 1}`,
+      match: qfMatches[idx] ?? null,
+    }),
+  );
+
+  const semifinals: PlayoffsSlot[] = [
+    {
+      slot_id: "SF1",
+      round: "semifinals",
+      label: "Bán kết 1",
+      source_slot_ids: ["QF1", "QF2"],
+      source_labels: ["Đội thắng Tứ kết 1", "Đội thắng Tứ kết 2"],
+      match: sfMatches[0] ?? null,
+    },
+    {
+      slot_id: "SF2",
+      round: "semifinals",
+      label: "Bán kết 2",
+      source_slot_ids: ["QF3", "QF4"],
+      source_labels: ["Đội thắng Tứ kết 3", "Đội thắng Tứ kết 4"],
+      match: sfMatches[1] ?? null,
+    },
+  ];
+
+  const grandFinal: PlayoffsSlot = {
+    slot_id: "GF",
+    round: "grand_final",
+    label: "Chung kết tổng",
+    source_slot_ids: ["SF1", "SF2"],
+    source_labels: ["Đội thắng Bán kết 1", "Đội thắng Bán kết 2"],
+    match: gfMatch,
+  };
+
+  let championTeam: Team | null = null;
+  if (gfMatch && gfMatch.status === "finished") {
+    if (gfMatch.winner_id && gfMatch.team_a?.id === gfMatch.winner_id) {
+      championTeam = gfMatch.team_a;
+    } else if (gfMatch.winner_id && gfMatch.team_b?.id === gfMatch.winner_id) {
+      championTeam = gfMatch.team_b;
+    } else if (gfMatch.team_a_score > gfMatch.team_b_score) {
+      championTeam = gfMatch.team_a;
+    } else if (gfMatch.team_b_score > gfMatch.team_a_score) {
+      championTeam = gfMatch.team_b;
+    }
+  }
+
+  return {
+    quarterfinals,
+    semifinals,
+    grand_final: grandFinal,
+    champion_team: championTeam,
+  };
+}
+
+/**
+ * Fetches Playoffs bracket (4 Quarterfinals, 2 Semifinals, 1 Grand Final)
+ * from Redis cache -> Supabase matches -> Mock Data graceful fallback.
+ */
+export const getPlayoffsBracket = cache(async (): Promise<PlayoffsDataset> => {
+  const cached = await cacheGet<PlayoffsDataset>(CACHE_KEYS.playoffs);
+  if (cached && cached.bracket.quarterfinals.length === 4) {
+    return { ...cached, source: "cache" };
+  }
+
+  const dataset = await getMatches();
+  if (dataset.source === "mock") {
+    return {
+      tournament: MOCK_TOURNAMENT,
+      bracket: MOCK_PLAYOFFS_BRACKET,
+      source: "mock",
+    };
+  }
+
+  const computed = buildPlayoffsBracketFromMatches(dataset.matches);
+  if (!computed) {
+    return {
+      tournament: dataset.tournament,
+      bracket: MOCK_PLAYOFFS_BRACKET,
+      source: "mock",
+    };
+  }
+
+  const result: PlayoffsDataset = {
+    tournament: dataset.tournament,
+    bracket: computed,
+    source: "supabase",
+  };
+
+  const allSlots = [
+    ...computed.quarterfinals,
+    ...computed.semifinals,
+    computed.grand_final,
+  ];
+  const hasLive = allSlots.some((s) => s.match?.status === "live");
+
+  await cacheSet(
+    CACHE_KEYS.playoffs,
+    result,
+    hasLive ? CACHE_TTL_SECONDS.liveMatches : CACHE_TTL_SECONDS.standings,
+  );
   return result;
 });

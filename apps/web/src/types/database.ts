@@ -176,7 +176,20 @@ export interface MatchWithRelations extends Match {
   streams: StreamWithCaster[];
 }
 
-export type SwissRecordBucket = "3-0" | "2-1" | "1-2" | "0-3";
+export type SwissRecordBucket =
+  | "3-0"
+  | "3-1"
+  | "3-2"
+  | "2-0"
+  | "2-1"
+  | "2-2"
+  | "1-0"
+  | "1-1"
+  | "1-2"
+  | "0-1"
+  | "0-2"
+  | "0-3"
+  | "0-0";
 export type SwissStandingStatus = "qualified" | "contending" | "eliminated";
 
 export interface SwissStandingEntry {
@@ -194,4 +207,26 @@ export interface SwissStandingEntry {
     result: "W" | "L";
     score: string;
   }>;
+}
+
+export type PlayoffsRoundKey = "quarterfinals" | "semifinals" | "grand_final";
+export type PlayoffsSlotId = "QF1" | "QF2" | "QF3" | "QF4" | "SF1" | "SF2" | "GF";
+
+export interface PlayoffsSlot {
+  slot_id: PlayoffsSlotId;
+  round: PlayoffsRoundKey;
+  label: string;
+  /** Upstream slot IDs that feed Team A and Team B (used for Spoiler-Free masking). */
+  source_slot_ids?: readonly [PlayoffsSlotId, PlayoffsSlotId];
+  /** Human-readable Vietnamese source labels for Team A and Team B placeholders. */
+  source_labels?: readonly [string, string];
+  /** Hydrated match for this slot; null only if Supabase hasn't created the downstream match yet. */
+  match: MatchWithRelations | null;
+}
+
+export interface PlayoffsBracket {
+  quarterfinals: readonly PlayoffsSlot[];
+  semifinals: readonly PlayoffsSlot[];
+  grand_final: PlayoffsSlot;
+  champion_team: Team | null;
 }

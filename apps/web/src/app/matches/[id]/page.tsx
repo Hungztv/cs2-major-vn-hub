@@ -1,14 +1,34 @@
 import { notFound } from "next/navigation";
 import { WatchHubClient } from "@/components/WatchHubClient";
-import { getMatchById, getMatches } from "@/lib/data-service";
+import {
+  getMatchById,
+  getMatches,
+  getPlayoffsBracket,
+} from "@/lib/data-service";
 
 interface WatchHubPageProps {
   params: Promise<{ id: string }>;
 }
 
 export async function generateStaticParams() {
-  const { matches } = await getMatches();
-  return matches.map((match) => ({ id: match.id }));
+  const [{ matches }, { bracket }] = await Promise.all([
+    getMatches(),
+    getPlayoffsBracket(),
+  ]);
+
+  const ids = new Set<string>(matches.map((match) => match.id));
+  const playoffSlots = [
+    ...bracket.quarterfinals,
+    ...bracket.semifinals,
+    bracket.grand_final,
+  ];
+  for (const slot of playoffSlots) {
+    if (slot.match) {
+      ids.add(slot.match.id);
+    }
+  }
+
+  return Array.from(ids).map((id) => ({ id }));
 }
 
 export default async function WatchHubPage({ params }: WatchHubPageProps) {

@@ -148,7 +148,7 @@ Chi tiết DDL xem tại `supabase/schema.sql`. Mọi cột thời gian đều d
 - [x] Xây dựng Global Context `isSpoilerFree` (lưu `localStorage`, toggle nhanh trên Header).
 - [x] Áp dụng chế độ Spoiler-Free (blur + click-to-reveal từng trận) cho toàn bộ MatchCard, chi tiết trận đấu và lịch sử map.
 - [x] Xây dựng giao diện bảng Swiss Stage (nhóm 3-0, 2-0, 2-1, ..., 0-3 với màu `#22c55e` qualified và `#dc2626` eliminated).
-- [ ] Xây dựng giao diện nhánh Playoffs (Tứ kết, Bán kết, Chung kết) responsive Mobile-First.
+- [x] Xây dựng giao diện nhánh Playoffs (Tứ kết, Bán kết, Chung kết) responsive Mobile-First.
 
 ### Phase 4: Python Demo Worker & 2D Minimap Replay + AI Recap
 - [ ] Khởi tạo dự án Python (`pyproject.toml`, Pydantic v2 models khớp `docs/REPLAY_CONTRACT.json`) trong `services/demo-worker`.

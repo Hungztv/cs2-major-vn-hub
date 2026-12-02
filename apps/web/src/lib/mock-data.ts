@@ -3,6 +3,8 @@ import type {
   Match,
   MatchStream,
   MatchWithRelations,
+  PlayoffsBracket,
+  PlayoffsSlot,
   StreamWithCaster,
   SwissStandingEntry,
   Team,
@@ -820,32 +822,348 @@ for (const [matchId, list] of streamsByMatchId.entries()) {
   streamsByMatchId.set(matchId, sortStreams(list));
 }
 
-export const HYDRATED_MATCHES: readonly MatchWithRelations[] = MOCK_MATCHES.map(
-  (match) => {
-    const specificStreams = streamsByMatchId.get(match.id);
-    return {
-      ...match,
-      tournament: MOCK_TOURNAMENT,
-      team_a: match.team_a_id ? (teamById.get(match.team_a_id) ?? null) : null,
-      team_b: match.team_b_id ? (teamById.get(match.team_b_id) ?? null) : null,
-      streams:
-        specificStreams && specificStreams.length > 0
-          ? specificStreams
-          : fallbackStreams,
-    };
+export const MOCK_PLAYOFFS_MATCHES: readonly Match[] = [
+  // Quarterfinal 1 (Finished: VIT 2-0 FUR)
+  {
+    id: "33333333-3333-4333-8333-333333333401",
+    tournament_id: MOCK_TOURNAMENT.id,
+    team_a_id: TEAM_IDS.VIT,
+    team_b_id: TEAM_IDS.FUR,
+    winner_id: TEAM_IDS.VIT,
+    slug: "playoffs-qf1-vitality-vs-furia",
+    stage: "playoffs",
+    round_label: "Tứ kết 1",
+    swiss_record: null,
+    best_of: 3,
+    status: "finished",
+    scheduled_at: "2026-12-10T09:00:00Z", // 16:00 GMT+7 (10/12)
+    started_at: "2026-12-10T09:05:00Z",
+    finished_at: "2026-12-10T11:10:00Z",
+    team_a_score: 2,
+    team_b_score: 0,
+    map_scores: [
+      {
+        map_number: 1,
+        map_name: "de_mirage",
+        team_a_rounds: 13,
+        team_b_rounds: 8,
+        status: "finished",
+      },
+      {
+        map_number: 2,
+        map_name: "de_dust2",
+        team_a_rounds: 13,
+        team_b_rounds: 10,
+        status: "finished",
+      },
+    ],
+    is_featured: true,
+    pandascore_id: 991001,
+    created_at: BASE_CREATED_AT,
+    updated_at: "2026-12-10T11:12:00Z",
   },
-);
+  // Quarterfinal 2 (Finished: NAVI 2-1 MOUZ)
+  {
+    id: "33333333-3333-4333-8333-333333333402",
+    tournament_id: MOCK_TOURNAMENT.id,
+    team_a_id: TEAM_IDS.NAVI,
+    team_b_id: TEAM_IDS.MOUZ,
+    winner_id: TEAM_IDS.NAVI,
+    slug: "playoffs-qf2-navi-vs-mouz",
+    stage: "playoffs",
+    round_label: "Tứ kết 2",
+    swiss_record: null,
+    best_of: 3,
+    status: "finished",
+    scheduled_at: "2026-12-10T12:30:00Z", // 19:30 GMT+7 (10/12)
+    started_at: "2026-12-10T12:36:00Z",
+    finished_at: "2026-12-10T15:20:00Z",
+    team_a_score: 2,
+    team_b_score: 1,
+    map_scores: [
+      {
+        map_number: 1,
+        map_name: "de_ancient",
+        team_a_rounds: 13,
+        team_b_rounds: 11,
+        status: "finished",
+      },
+      {
+        map_number: 2,
+        map_name: "de_nuke",
+        team_a_rounds: 9,
+        team_b_rounds: 13,
+        status: "finished",
+      },
+      {
+        map_number: 3,
+        map_name: "de_mirage",
+        team_a_rounds: 13,
+        team_b_rounds: 7,
+        status: "finished",
+      },
+    ],
+    is_featured: true,
+    pandascore_id: 991002,
+    created_at: BASE_CREATED_AT,
+    updated_at: "2026-12-10T15:25:00Z",
+  },
+  // Quarterfinal 3 (Finished: TS 2-0 G2)
+  {
+    id: "33333333-3333-4333-8333-333333333403",
+    tournament_id: MOCK_TOURNAMENT.id,
+    team_a_id: TEAM_IDS.TS,
+    team_b_id: TEAM_IDS.G2,
+    winner_id: TEAM_IDS.TS,
+    slug: "playoffs-qf3-spirit-vs-g2",
+    stage: "playoffs",
+    round_label: "Tứ kết 3",
+    swiss_record: null,
+    best_of: 3,
+    status: "finished",
+    scheduled_at: "2026-12-11T09:00:00Z", // 16:00 GMT+7 (11/12)
+    started_at: "2026-12-11T09:04:00Z",
+    finished_at: "2026-12-11T11:02:00Z",
+    team_a_score: 2,
+    team_b_score: 0,
+    map_scores: [
+      {
+        map_number: 1,
+        map_name: "de_anubis",
+        team_a_rounds: 13,
+        team_b_rounds: 6,
+        status: "finished",
+      },
+      {
+        map_number: 2,
+        map_name: "de_dust2",
+        team_a_rounds: 13,
+        team_b_rounds: 11,
+        status: "finished",
+      },
+    ],
+    is_featured: true,
+    pandascore_id: 991003,
+    created_at: BASE_CREATED_AT,
+    updated_at: "2026-12-11T11:05:00Z",
+  },
+  // Quarterfinal 4 (LIVE: FLC 1-1 AST)
+  {
+    id: "33333333-3333-4333-8333-333333333404",
+    tournament_id: MOCK_TOURNAMENT.id,
+    team_a_id: TEAM_IDS.FLC,
+    team_b_id: TEAM_IDS.AST,
+    winner_id: null,
+    slug: "playoffs-qf4-falcons-vs-astralis",
+    stage: "playoffs",
+    round_label: "Tứ kết 4",
+    swiss_record: null,
+    best_of: 3,
+    status: "live",
+    scheduled_at: "2026-12-11T12:30:00Z", // 19:30 GMT+7 (11/12)
+    started_at: "2026-12-11T12:38:00Z",
+    finished_at: null,
+    team_a_score: 1,
+    team_b_score: 1,
+    map_scores: [
+      {
+        map_number: 1,
+        map_name: "de_inferno",
+        team_a_rounds: 13,
+        team_b_rounds: 9,
+        status: "finished",
+      },
+      {
+        map_number: 2,
+        map_name: "de_nuke",
+        team_a_rounds: 10,
+        team_b_rounds: 13,
+        status: "finished",
+      },
+      {
+        map_number: 3,
+        map_name: "de_ancient",
+        team_a_rounds: 8,
+        team_b_rounds: 7,
+        status: "live",
+      },
+    ],
+    is_featured: true,
+    pandascore_id: 991004,
+    created_at: BASE_CREATED_AT,
+    updated_at: "2026-12-11T14:40:00Z",
+  },
+  // Semifinal 1 (Scheduled: VIT vs NAVI)
+  {
+    id: "33333333-3333-4333-8333-333333333405",
+    tournament_id: MOCK_TOURNAMENT.id,
+    team_a_id: TEAM_IDS.VIT,
+    team_b_id: TEAM_IDS.NAVI,
+    winner_id: null,
+    slug: "playoffs-sf1-vitality-vs-navi",
+    stage: "playoffs",
+    round_label: "Bán kết 1",
+    swiss_record: null,
+    best_of: 3,
+    status: "scheduled",
+    scheduled_at: "2026-12-12T09:30:00Z", // 16:30 GMT+7 (12/12)
+    started_at: null,
+    finished_at: null,
+    team_a_score: 0,
+    team_b_score: 0,
+    map_scores: [],
+    is_featured: true,
+    pandascore_id: 991005,
+    created_at: BASE_CREATED_AT,
+    updated_at: "2026-12-11T14:40:00Z",
+  },
+  // Semifinal 2 (Scheduled: TS vs Winner QF4)
+  {
+    id: "33333333-3333-4333-8333-333333333406",
+    tournament_id: MOCK_TOURNAMENT.id,
+    team_a_id: TEAM_IDS.TS,
+    team_b_id: null,
+    winner_id: null,
+    slug: "playoffs-sf2-spirit-vs-tbd",
+    stage: "playoffs",
+    round_label: "Bán kết 2",
+    swiss_record: null,
+    best_of: 3,
+    status: "scheduled",
+    scheduled_at: "2026-12-12T13:00:00Z", // 20:00 GMT+7 (12/12)
+    started_at: null,
+    finished_at: null,
+    team_a_score: 0,
+    team_b_score: 0,
+    map_scores: [],
+    is_featured: true,
+    pandascore_id: 991006,
+    created_at: BASE_CREATED_AT,
+    updated_at: "2026-12-11T14:40:00Z",
+  },
+  // Grand Final (Scheduled: BO5)
+  {
+    id: "33333333-3333-4333-8333-333333333407",
+    tournament_id: MOCK_TOURNAMENT.id,
+    team_a_id: null,
+    team_b_id: null,
+    winner_id: null,
+    slug: "playoffs-grand-final-singapore-2026",
+    stage: "playoffs",
+    round_label: "Chung kết tổng",
+    swiss_record: null,
+    best_of: 5,
+    status: "scheduled",
+    scheduled_at: "2026-12-13T11:00:00Z", // 18:00 GMT+7 (13/12)
+    started_at: null,
+    finished_at: null,
+    team_a_score: 0,
+    team_b_score: 0,
+    map_scores: [],
+    is_featured: true,
+    pandascore_id: 991007,
+    created_at: BASE_CREATED_AT,
+    updated_at: "2026-12-11T14:40:00Z",
+  },
+];
+
+function hydrateMockMatch(match: Match): MatchWithRelations {
+  const specificStreams = streamsByMatchId.get(match.id);
+  return {
+    ...match,
+    tournament: MOCK_TOURNAMENT,
+    team_a: match.team_a_id ? (teamById.get(match.team_a_id) ?? null) : null,
+    team_b: match.team_b_id ? (teamById.get(match.team_b_id) ?? null) : null,
+    streams:
+      specificStreams && specificStreams.length > 0
+        ? specificStreams
+        : fallbackStreams,
+  };
+}
+
+export const HYDRATED_MATCHES: readonly MatchWithRelations[] =
+  MOCK_MATCHES.map(hydrateMockMatch);
+
+export const HYDRATED_PLAYOFFS_MATCHES: readonly MatchWithRelations[] =
+  MOCK_PLAYOFFS_MATCHES.map(hydrateMockMatch);
+
+const ALL_MOCK_HYDRATED_MATCHES: readonly MatchWithRelations[] = [
+  ...HYDRATED_MATCHES,
+  ...HYDRATED_PLAYOFFS_MATCHES,
+];
 
 const matchById = new Map<string, MatchWithRelations>(
-  HYDRATED_MATCHES.map((m) => [m.id, m]),
+  ALL_MOCK_HYDRATED_MATCHES.map((m) => [m.id, m]),
 );
 const matchBySlug = new Map<string, MatchWithRelations>(
-  HYDRATED_MATCHES.map((m) => [m.slug, m]),
+  ALL_MOCK_HYDRATED_MATCHES.map((m) => [m.slug, m]),
 );
 
 export function getMatchByIdOrSlug(idOrSlug: string): MatchWithRelations | null {
   return matchById.get(idOrSlug) ?? matchBySlug.get(idOrSlug) ?? null;
 }
+
+const MOCK_QF_SLOTS: readonly PlayoffsSlot[] = [
+  {
+    slot_id: "QF1",
+    round: "quarterfinals",
+    label: "Tứ kết 1",
+    match: HYDRATED_PLAYOFFS_MATCHES[0] ?? null,
+  },
+  {
+    slot_id: "QF2",
+    round: "quarterfinals",
+    label: "Tứ kết 2",
+    match: HYDRATED_PLAYOFFS_MATCHES[1] ?? null,
+  },
+  {
+    slot_id: "QF3",
+    round: "quarterfinals",
+    label: "Tứ kết 3",
+    match: HYDRATED_PLAYOFFS_MATCHES[2] ?? null,
+  },
+  {
+    slot_id: "QF4",
+    round: "quarterfinals",
+    label: "Tứ kết 4",
+    match: HYDRATED_PLAYOFFS_MATCHES[3] ?? null,
+  },
+];
+
+const MOCK_SF_SLOTS: readonly PlayoffsSlot[] = [
+  {
+    slot_id: "SF1",
+    round: "semifinals",
+    label: "Bán kết 1",
+    source_slot_ids: ["QF1", "QF2"],
+    source_labels: ["Đội thắng Tứ kết 1", "Đội thắng Tứ kết 2"],
+    match: HYDRATED_PLAYOFFS_MATCHES[4] ?? null,
+  },
+  {
+    slot_id: "SF2",
+    round: "semifinals",
+    label: "Bán kết 2",
+    source_slot_ids: ["QF3", "QF4"],
+    source_labels: ["Đội thắng Tứ kết 3", "Đội thắng Tứ kết 4"],
+    match: HYDRATED_PLAYOFFS_MATCHES[5] ?? null,
+  },
+];
+
+const MOCK_GF_SLOT: PlayoffsSlot = {
+  slot_id: "GF",
+  round: "grand_final",
+  label: "Chung kết tổng",
+  source_slot_ids: ["SF1", "SF2"],
+  source_labels: ["Đội thắng Bán kết 1", "Đội thắng Bán kết 2"],
+  match: HYDRATED_PLAYOFFS_MATCHES[6] ?? null,
+};
+
+export const MOCK_PLAYOFFS_BRACKET: PlayoffsBracket = {
+  quarterfinals: MOCK_QF_SLOTS,
+  semifinals: MOCK_SF_SLOTS,
+  grand_final: MOCK_GF_SLOT,
+  champion_team: null,
+};
 
 export const MOCK_SWISS_STANDINGS: readonly SwissStandingEntry[] = [
   // 3-0 Qualified
