@@ -14,6 +14,7 @@ import {
   Mic,
   Play,
   Radio,
+  Search,
   ShieldAlert,
   Tv,
   Users,
@@ -90,14 +91,21 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
     getServerHostname,
   );
 
+  const isLive = match.status === "live";
+  const isFinished = match.status === "finished";
+  const highlightVideo = match.highlightVideo ?? null;
+
   const [selectedStreamId, setSelectedStreamId] = useState<string>(
     () => match.streams[0]?.id ?? "",
   );
   const [fallbackIds, setFallbackIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
-  const highlightVideo = match.highlightVideo ?? null;
-  const [playerMode, setPlayerMode] = useState<"live" | "highlight">("live");
+  const [playerMode, setPlayerMode] = useState<"live" | "highlight">(() =>
+    match.status === "finished" && Boolean(match.highlightVideo)
+      ? "highlight"
+      : "live",
+  );
   const [isHighlightPlayUnlocked, setIsHighlightPlayUnlocked] = useState(false);
   const [isHighlightTitleRevealed, setIsHighlightTitleRevealed] =
     useState(false);
@@ -108,6 +116,16 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
     isSpoilerFree && !isHighlightPlayUnlocked;
   const shouldMaskHighlightTitle =
     isSpoilerFree && !isHighlightTitleRevealed;
+
+  const youtubeHighlightSearchUrl = useMemo(() => {
+    const teamAName = match.team_a?.name ?? match.team_a?.acronym ?? "";
+    const teamBName = match.team_b?.name ?? match.team_b?.acronym ?? "";
+    const query =
+      teamAName && teamBName
+        ? `${teamAName} vs ${teamBName} highlights CS2`
+        : `${match.tournament.name} highlights CS2`;
+    return `https://www.youtube.com/results?search_query=${encodeURIComponent(query).replace(/%20/g, "+")}`;
+  }, [match.team_a, match.team_b, match.tournament.name]);
 
   const vnStreams = useMemo(
     () => match.streams.filter((s) => s.caster.language === "vi"),
@@ -129,8 +147,6 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
     [match.streams, selectedStreamId],
   );
 
-  const isLive = match.status === "live";
-  const isFinished = match.status === "finished";
   const hasScore = isLive || isFinished;
   const hideResult = hasScore && shouldHide(match.id);
   const revealedLocally = isSpoilerFree && isLocallyRevealed(match.id);
@@ -207,7 +223,9 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
             <div
               role="tablist"
               aria-label="Chế độ phát trận đấu"
-              className="flex flex-wrap items-center gap-2"
+              className={`flex flex-wrap items-center gap-2 ${
+                isFinished ? "flex-row-reverse justify-end" : ""
+              }`}
             >
               <button
                 type="button"
@@ -226,7 +244,7 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
                   }`}
                   aria-hidden="true"
                 />
-                <span>Luồng Live / VOD</span>
+                <span>{isFinished ? "Luồng VOD / Twitch" : "Luồng Live / VOD"}</span>
               </button>
 
               <button
@@ -241,7 +259,7 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
                 }`}
               >
                 <Film className="h-4 w-4" aria-hidden="true" />
-                <span>Highlight</span>
+                <span>Highlight trận đấu</span>
                 <span className="rounded bg-cs2-t/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-cs2-t uppercase">
                   YT
                 </span>
@@ -517,6 +535,100 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
             </span>
           </div>
 
+          {/* Finished Match Priority: Highlight First (or Quick YouTube Search Fallback) */}
+          {isFinished ? (
+            highlightVideo ? (
+              <div className="space-y-2 border-b border-border-subtle pb-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="flex items-center gap-1.5 text-xs font-bold text-cs2-t">
+                    <span aria-hidden="true">🎬</span>
+                    <span>Highlight trận đấu (YouTube)</span>
+                  </p>
+                  <span className="rounded bg-cs2-t/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-cs2-t">
+                    Ưu tiên
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPlayerMode("highlight")}
+                  className={`group flex w-full cursor-pointer items-center gap-3 rounded-lg border p-2 text-left transition-colors ${
+                    isViewingHighlight
+                      ? "border-cs2-t bg-bg-elevated text-text-primary ring-1 ring-cs2-t/30"
+                      : "border-border-subtle bg-bg-primary/60 text-text-secondary hover:border-cs2-t/60 hover:text-text-primary"
+                  }`}
+                >
+                  <div className="relative h-14 w-24 shrink-0 overflow-hidden rounded bg-black">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={highlightVideo.thumbnailUrl}
+                      alt={
+                        isSpoilerFree
+                          ? "Thumbnail highlight đã làm mờ"
+                          : highlightVideo.title
+                      }
+                      loading="lazy"
+                      className={`h-full w-full object-cover ${
+                        isSpoilerFree ? "scale-110 blur-md brightness-50" : ""
+                      }`}
+                    />
+                    <span className="absolute inset-0 flex items-center justify-center bg-black/35 text-white">
+                      {isSpoilerFree ? (
+                        <EyeOff className="h-4 w-4" aria-hidden="true" />
+                      ) : (
+                        <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+                      )}
+                    </span>
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <p className="line-clamp-2 text-xs font-bold text-text-primary">
+                      {isSpoilerFree
+                        ? "Video Highlight — Bấm để xem (đã ẩn tiêu đề)"
+                        : highlightVideo.title}
+                    </p>
+                    <p className="truncate font-mono text-[11px] text-text-muted">
+                      {highlightVideo.channelName}
+                    </p>
+                  </div>
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-2 border-b border-border-subtle pb-3">
+                <p className="flex items-center gap-1.5 text-xs font-bold text-cs2-t">
+                  <span aria-hidden="true">🎬</span>
+                  <span>Tìm Highlight trên YouTube</span>
+                </p>
+                <a
+                  href={youtubeHighlightSearchUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="group flex min-h-[48px] w-full items-center justify-between gap-2.5 rounded-lg border border-cs2-t/45 bg-cs2-t/10 px-3 py-2.5 text-left transition-colors hover:border-cs2-t hover:bg-cs2-t/15"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <p className="flex items-center gap-1.5 text-xs font-bold text-text-primary">
+                      <Search
+                        className="h-3.5 w-3.5 shrink-0 text-cs2-t"
+                        aria-hidden="true"
+                      />
+                      <span className="truncate">
+                        {match.team_a?.acronym ?? match.team_a?.name ?? "CS2"}{" "}
+                        vs{" "}
+                        {match.team_b?.acronym ?? match.team_b?.name ?? "Match"}{" "}
+                        Highlights
+                      </span>
+                    </p>
+                    <p className="text-[11px] text-text-muted">
+                      Mở tìm kiếm nhanh trên YouTube
+                    </p>
+                  </div>
+                  <ExternalLink
+                    className="h-4 w-4 shrink-0 text-cs2-t transition-transform group-hover:translate-x-0.5"
+                    aria-hidden="true"
+                  />
+                </a>
+              </div>
+            )
+          ) : null}
+
           {/* Group 1: Vietnamese Casters */}
           <div className="space-y-2">
             <p className="flex items-center gap-1.5 text-xs font-semibold text-cs2-ct">
@@ -575,12 +687,12 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
             )}
           </div>
 
-          {/* Group 3: Matched Highlight Video */}
-          {highlightVideo ? (
+          {/* Group 3: Matched Highlight Video (for non-finished matches) */}
+          {!isFinished && highlightVideo ? (
             <div className="space-y-2 border-t border-border-subtle pt-3">
               <p className="flex items-center gap-1.5 text-xs font-semibold text-cs2-t">
-                <Film className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Highlight trận đấu</span>
+                <span aria-hidden="true">🎬</span>
+                <span>Highlight trận đấu (YouTube)</span>
               </p>
               <button
                 type="button"

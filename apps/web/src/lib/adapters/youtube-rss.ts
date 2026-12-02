@@ -17,6 +17,8 @@ export interface TeamMatchHint {
 interface YouTubeRssChannelConfig {
   id: string;
   name: string;
+  /** Lower number = higher priority when ranking highlights (1 = highest). */
+  priority: number;
   /** True if the channel exclusively publishes CS2 / Counter-Strike content. */
   cs2Only: boolean;
   /** True if the channel is a dedicated CS2 highlights channel. */
@@ -29,42 +31,57 @@ interface YouTubeRssChannelConfig {
  */
 export const YOUTUBE_CS2_CHANNELS: readonly YouTubeRssChannelConfig[] = [
   {
-    id: "UC5jpxDZx4yoBo324pMQ91Ww",
-    name: "PGL",
-    cs2Only: false,
-    isHighlightChannel: false,
+    id: "UC3y-TwdfrUfm7Iindvvxsjg",
+    name: "PGL Counter-Strike Highlights",
+    priority: 1,
+    cs2Only: true,
+    isHighlightChannel: true,
   },
   {
-    id: "UCPq2ETz4aAGo2Z-8JisDPIA",
-    name: "ESL Counter-Strike",
-    cs2Only: true,
+    id: "UC5jpxDZx4yoBo324pMQ91Ww",
+    name: "PGL",
+    priority: 2,
+    cs2Only: false,
     isHighlightChannel: false,
   },
   {
     id: "UCDQZcZZwv-RhxHxJpHCdmbQ",
     name: "ESL Counter-Strike Highlights",
+    priority: 3,
     cs2Only: true,
     isHighlightChannel: true,
   },
   {
-    id: "UC9k--dE_UE0Faxzgb_DDkYQ",
-    name: "BLAST Premier",
+    id: "UCPq2ETz4aAGo2Z-8JisDPIA",
+    name: "ESL Counter-Strike",
+    priority: 4,
     cs2Only: true,
     isHighlightChannel: false,
   },
   {
     id: "UCbWA4nLSXvfWnOS2Q4yP48A",
     name: "BLAST Premier CS2 Highlights",
+    priority: 5,
     cs2Only: true,
     isHighlightChannel: true,
   },
   {
+    id: "UC9k--dE_UE0Faxzgb_DDkYQ",
+    name: "BLAST Premier",
+    priority: 6,
+    cs2Only: true,
+    isHighlightChannel: false,
+  },
+  {
     id: "UCH3TuDb9oyj_SKf8kS9jJXg",
     name: "500Bros CS2",
+    priority: 7,
     cs2Only: false,
     isHighlightChannel: false,
   },
 ] as const;
+
+const PGL_HIGHLIGHTS_CHANNEL_ID = "UC3y-TwdfrUfm7Iindvvxsjg";
 
 const CHANNEL_TIMEOUT_MS = 5_000;
 const RSS_REVALIDATE_SECONDS = 1_800; // 30 minutes
@@ -279,7 +296,7 @@ export async function fetchYouTubeCs2Highlights(): Promise<
 
   const filtered = results.flat().filter(isCs2HighlightEntry);
 
-  // Sort newest first; prefer non-short & dedicated highlight channel entries on close timestamps
+  // Sort newest first; prefer higher-priority highlight channels & non-shorts on close timestamps
   filtered.sort((a, b) => {
     const timeDiff =
       (Date.parse(b.video.publishedAt) || 0) -
@@ -294,6 +311,9 @@ export async function fetchYouTubeCs2Highlights(): Promise<
       a.channelConfig.isHighlightChannel !== b.channelConfig.isHighlightChannel
     ) {
       return a.channelConfig.isHighlightChannel ? -1 : 1;
+    }
+    if (a.channelConfig.priority !== b.channelConfig.priority) {
+      return a.channelConfig.priority - b.channelConfig.priority;
     }
     return timeDiff;
   });
@@ -317,44 +337,182 @@ export async function fetchYouTubeCs2Highlights(): Promise<
   return deduped;
 }
 
-const KNOWN_TEAM_ALIASES: ReadonlyArray<readonly string[]> = [
-  ["natus vincere", "navi", "na'vi"],
-  ["team spirit", "spirit"],
-  ["the mongolz", "themongolz", "mongolz", "mglz"],
-  ["faze clan", "faze"],
-  ["team vitality", "vitality"],
-  ["g2 esports", "g2"],
-  ["team liquid", "liquid"],
-  ["ninjas in pyjamas", "nip"],
-  ["virtus.pro", "virtus pro", "vp"],
-  ["team falcons", "falcons"],
-  ["furia esports", "furia"],
-  ["mouz", "mousesports"],
-  ["astralis"],
-  ["heroic"],
-  ["eternal fire"],
-  ["complexity", "complexity gaming"],
-  ["gamerlegion"],
-  ["pain gaming", "pain"],
-  ["imperial esports", "imperial"],
-  ["mibr"],
-  ["3dmax"],
-  ["aurora gaming", "aurora"],
-  ["fut esports", "fut"],
-  ["betboom team", "betboom"],
-  ["flyquest"],
-  ["lynn vision", "lvg"],
-  ["tyloo"],
-  ["legacy"],
-  ["wildcard"],
-  ["passion ua"],
-  ["parivision"],
-  ["nemiga gaming", "nemiga"],
-  ["saw"],
-  ["big"],
-  ["m80"],
-  ["nrg"],
-  ["b8"],
+interface TeamAliasEntry {
+  /** All names/acronyms from DB or callers that identify this team. */
+  lookup: readonly string[];
+  /** Safe tokens to search inside YouTube video titles (boundary-matched, case-insensitive). */
+  matchTokens: readonly string[];
+}
+
+const KNOWN_TEAM_ALIASES: readonly TeamAliasEntry[] = [
+  {
+    lookup: ["nip", "ninjas in pyjamas", "ninjas-in-pyjamas"],
+    matchTokens: ["ninjas in pyjamas", "nip"],
+  },
+  {
+    lookup: ["navi", "na'vi", "natus vincere", "natus-vincere"],
+    matchTokens: ["natus vincere", "navi", "na'vi"],
+  },
+  {
+    lookup: ["vp", "virtus.pro", "virtus pro", "virtus-pro"],
+    matchTokens: ["virtus.pro", "virtus pro", "vp"],
+  },
+  {
+    lookup: ["faze", "faze clan", "faze-clan"],
+    matchTokens: ["faze clan", "faze"],
+  },
+  {
+    lookup: ["mongolz", "the mongolz", "themongolz", "mglz", "the-mongolz"],
+    matchTokens: ["the mongolz", "themongolz", "mongolz", "mglz"],
+  },
+  {
+    lookup: ["liquid", "team liquid", "tl", "team-liquid"],
+    matchTokens: ["team liquid", "liquid"],
+  },
+  {
+    lookup: ["g2", "g2 esports", "g2-esports"],
+    matchTokens: ["g2 esports", "g2"],
+  },
+  {
+    lookup: ["spirit", "team spirit", "ts", "team-spirit"],
+    matchTokens: ["team spirit", "spirit"],
+  },
+  {
+    lookup: ["vitality", "team vitality", "vit", "team-vitality"],
+    matchTokens: ["team vitality", "vitality"],
+  },
+  {
+    lookup: ["furia", "furia esports", "fur", "furia-esports"],
+    matchTokens: ["furia esports", "furia"],
+  },
+  {
+    lookup: ["falcons", "team falcons", "flc", "team-falcons"],
+    matchTokens: ["team falcons", "falcons"],
+  },
+  {
+    lookup: ["mouz", "mousesports"],
+    matchTokens: ["mouz", "mousesports"],
+  },
+  {
+    lookup: ["astralis", "ast"],
+    matchTokens: ["astralis"],
+  },
+  {
+    lookup: ["heroic", "hr"],
+    matchTokens: ["heroic"],
+  },
+  {
+    lookup: ["eternal fire", "eternal-fire", "ef"],
+    matchTokens: ["eternal fire", "ef"],
+  },
+  {
+    lookup: ["complexity", "complexity gaming", "col"],
+    matchTokens: ["complexity gaming", "complexity", "col"],
+  },
+  {
+    lookup: ["gamerlegion", "gamer legion", "gl"],
+    matchTokens: ["gamerlegion", "gamer legion"],
+  },
+  {
+    lookup: ["pain", "pain gaming", "pain-gaming"],
+    matchTokens: ["pain gaming", "pain"],
+  },
+  {
+    lookup: ["imperial", "imperial esports", "imp"],
+    matchTokens: ["imperial esports", "imperial"],
+  },
+  {
+    lookup: ["mibr", "made in brazil"],
+    matchTokens: ["mibr"],
+  },
+  {
+    lookup: ["3dmax", "3d max"],
+    matchTokens: ["3dmax"],
+  },
+  {
+    lookup: ["aurora", "aurora gaming", "aur"],
+    matchTokens: ["aurora gaming", "aurora"],
+  },
+  {
+    lookup: ["the one", "theone", "the-one"],
+    matchTokens: ["the one", "theone"],
+  },
+  {
+    lookup: ["fut", "fut esports"],
+    matchTokens: ["fut esports", "fut"],
+  },
+  {
+    lookup: ["betboom", "betboom team", "bb"],
+    matchTokens: ["betboom team", "betboom"],
+  },
+  {
+    lookup: ["flyquest", "fly quest", "fq"],
+    matchTokens: ["flyquest"],
+  },
+  {
+    lookup: ["lynn vision", "lynn vision gaming", "lvg"],
+    matchTokens: ["lynn vision", "lvg"],
+  },
+  {
+    lookup: ["tyloo"],
+    matchTokens: ["tyloo"],
+  },
+  {
+    lookup: ["legacy", "leg"],
+    matchTokens: ["legacy"],
+  },
+  {
+    lookup: ["wildcard", "wildcard gaming", "wc"],
+    matchTokens: ["wildcard"],
+  },
+  {
+    lookup: ["passion ua", "passion-ua", "pua"],
+    matchTokens: ["passion ua"],
+  },
+  {
+    lookup: ["parivision", "pv"],
+    matchTokens: ["parivision"],
+  },
+  {
+    lookup: ["nemiga", "nemiga gaming"],
+    matchTokens: ["nemiga gaming", "nemiga"],
+  },
+  {
+    lookup: ["saw"],
+    matchTokens: ["saw"],
+  },
+  {
+    lookup: ["big", "big clan"],
+    matchTokens: ["big"],
+  },
+  {
+    lookup: ["m80"],
+    matchTokens: ["m80"],
+  },
+  {
+    lookup: ["nrg", "nrg esports"],
+    matchTokens: ["nrg"],
+  },
+  {
+    lookup: ["b8", "b8 esports"],
+    matchTokens: ["b8"],
+  },
+  {
+    lookup: ["ence"],
+    matchTokens: ["ence"],
+  },
+  {
+    lookup: ["fnatic", "fnc"],
+    matchTokens: ["fnatic", "fnc"],
+  },
+  {
+    lookup: ["cloud9", "c9"],
+    matchTokens: ["cloud9", "c9"],
+  },
+  {
+    lookup: ["og", "og esports"],
+    matchTokens: ["og"],
+  },
 ];
 
 function stripTeamNoise(name: string): string {
@@ -385,30 +543,42 @@ function normalizeTeamTokens(
     const cleaned = raw.trim().toLowerCase();
     if (!cleaned || cleaned === "tbd") continue;
 
-    // Skip overly short ambiguous 2-char acronyms unless explicitly allowed (g2, vp, b8)
-    if (cleaned.length >= 3 || /^(g2|vp|b8|og|eg)$/i.test(cleaned)) {
-      tokens.add(cleaned);
-      tokens.add(cleaned.replace(/\s+/g, ""));
-    }
-
     const stripped = stripTeamNoise(cleaned);
-    if (stripped.length >= 3 || /^(g2|vp|b8|og|eg)$/i.test(stripped)) {
-      tokens.add(stripped);
-    }
+    const compactCleaned = cleaned.replace(/[\s.-]+/g, "");
+    const compactStripped = stripped.replace(/[\s.-]+/g, "");
 
-    for (const group of KNOWN_TEAM_ALIASES) {
-      if (
-        group.some(
-          (alias) =>
-            alias === cleaned ||
-            alias === stripped ||
-            alias.replace(/\s+/g, "") === cleaned.replace(/\s+/g, ""),
-        )
-      ) {
-        for (const alias of group) {
-          tokens.add(alias);
+    let matchedAliasGroup = false;
+    for (const entry of KNOWN_TEAM_ALIASES) {
+      const hitsGroup = entry.lookup.some((key) => {
+        const compactKey = key.replace(/[\s.-]+/g, "");
+        return (
+          key === cleaned ||
+          key === stripped ||
+          compactKey === compactCleaned ||
+          (compactStripped.length >= 2 && compactKey === compactStripped)
+        );
+      });
+      if (hitsGroup) {
+        matchedAliasGroup = true;
+        for (const token of entry.matchTokens) {
+          tokens.add(token);
         }
       }
+    }
+
+    // Add raw/stripped tokens when long enough or explicitly known short tags
+    if (cleaned.length >= 3 || /^(g2|vp|b8|og|eg|c9)$/i.test(cleaned)) {
+      tokens.add(cleaned);
+      if (compactCleaned.length >= 4) {
+        tokens.add(compactCleaned);
+      }
+    }
+
+    if (
+      stripped.length >= 3 ||
+      (!matchedAliasGroup && /^(g2|vp|b8|og|eg|c9)$/i.test(stripped))
+    ) {
+      tokens.add(stripped);
     }
   }
 
@@ -461,6 +631,9 @@ export function findHighlightForMatch(
     if (!matchesB) continue;
 
     let score = 100;
+    if (video.channelId === PGL_HIGHLIGHTS_CHANNEL_ID) {
+      score += 25;
+    }
     if (/\b(official\s*highlights?|highlights?|recap)\b/i.test(normalizedTitle)) {
       score += 35;
     }
