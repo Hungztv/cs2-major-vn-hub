@@ -20,8 +20,10 @@ export interface Bo3MapVeto {
 export interface Bo3MatchEnrichment {
   bo3_id: string;
   status: "live" | "finished" | "scheduled";
+  team1_ps_id: number | null;
   team1_name: string;
   team1_acronym: string | null;
+  team2_ps_id: number | null;
   team2_name: string;
   team2_acronym: string | null;
   team1_score: number;
@@ -97,7 +99,12 @@ function normalizeMapName(raw: string): string {
 function extractTeamInfo(
   rawTeam: unknown,
   fallbackName: string | null,
-): { id: string | null; name: string; acronym: string | null } | null {
+): {
+  id: string | null;
+  psId: number | null;
+  name: string;
+  acronym: string | null;
+} | null {
   const rec = asRecord(rawTeam);
   const name =
     asString(rec?.name) ??
@@ -107,9 +114,9 @@ function extractTeamInfo(
   if (!name) return null;
 
   const acronym =
+    asString(rec?.acronym) ??
     asString(rec?.short_name) ??
     asString(rec?.tag) ??
-    asString(rec?.acronym) ??
     asString(rec?.code) ??
     null;
 
@@ -119,7 +126,10 @@ function extractTeamInfo(
       ? String(rawId)
       : null;
 
-  return { id, name, acronym };
+  const psIdNum = asNumber(rec?.ps_id);
+  const psId = psIdNum !== null ? Math.trunc(psIdNum) : null;
+
+  return { id, psId, name, acronym };
 }
 
 function extractMapVetos(matchRec: UnknownRecord): Bo3MapVeto[] {
@@ -178,7 +188,9 @@ function extractMapVetos(matchRec: UnknownRecord): Bo3MapVeto[] {
 function extractMapScores(
   matchRec: UnknownRecord,
   team1Id: string | null,
+  team1Name: string,
   team2Id: string | null,
+  team2Name: string,
   vetos: Bo3MapVeto[],
 ): MapScore[] {
   const rawGames =
@@ -189,6 +201,8 @@ function extractMapScores(
         : asArray(matchRec.match_maps);
 
   const maps: MapScore[] = [];
+  const lastGameRounds1 = asNumber(matchRec.team1_last_game_score);
+  const lastGameRounds2 = asNumber(matchRec.team2_last_game_score);
 
   rawGames.forEach((entry, idx) => {
     const game = asRecord(entry);
@@ -202,6 +216,8 @@ function extractMapScores(
       asString(game.name);
     if (!rawMapName) return;
 
+    const gameStatus = mapBo3Status(asString(game.status));
+
     let rounds1 =
       asNumber(game.team1_score) ??
       asNumber(game.team1_rounds) ??
@@ -214,6 +230,59 @@ function extractMapScores(
       asNumber(game.team_b_score) ??
       asNumber(game.team_b_rounds) ??
       asNumber(game.score2);
+
+    // BO3.gg native schema: winner_clan_score / loser_clan_score + winner_team_clan.team_id
+    if (rounds1 === null || rounds2 === null) {
+      const winnerScore = asNumber(game.winner_clan_score);
+      const loserScore = asNumber(game.loser_clan_score);
+      if (winnerScore !== null && loserScore !== null) {
+        const winnerClan = asRecord(game.winner_team_clan);
+        const loserClan = asRecord(game.loser_team_clan);
+        const winnerTeamId =
+          winnerClan?.team_id !== undefined && winnerClan?.team_id !== null
+            ? String(winnerClan.team_id)
+            : null;
+        const loserTeamId =
+          loserClan?.team_id !== undefined && loserClan?.team_id !== null
+            ? String(loserClan.team_id)
+            : null;
+        const winnerClanName =
+          asString(game.winner_clan_name) ?? asString(winnerClan?.clan_name);
+
+        const team1Won =
+          (team1Id && winnerTeamId === team1Id) ||
+          (team2Id && loserTeamId === team2Id) ||
+          (winnerClanName !== null &&
+            normalizeTeamToken(winnerClanName) ===
+              normalizeTeamToken(team1Name));
+        const team2Won =
+          !team1Won &&
+          ((team2Id && winnerTeamId === team2Id) ||
+            (team1Id && loserTeamId === team1Id) ||
+            (winnerClanName !== null &&
+              normalizeTeamToken(winnerClanName) ===
+                normalizeTeamToken(team2Name)));
+
+        if (team1Won) {
+          rounds1 = winnerScore;
+          rounds2 = loserScore;
+        } else if (team2Won) {
+          rounds1 = loserScore;
+          rounds2 = winnerScore;
+        }
+      }
+    }
+
+    // Fallback for live map: use match-level live round scores
+    if (
+      (rounds1 === null || rounds2 === null) &&
+      gameStatus === "live" &&
+      lastGameRounds1 !== null &&
+      lastGameRounds2 !== null
+    ) {
+      rounds1 = rounds1 ?? lastGameRounds1;
+      rounds2 = rounds2 ?? lastGameRounds2;
+    }
 
     // Fallback: parse side/team score arrays if direct fields are absent
     if (rounds1 === null || rounds2 === null) {
@@ -272,7 +341,7 @@ function extractMapScores(
       map_name: normalizeMapName(rawMapName),
       team_a_rounds: Math.max(0, Math.trunc(rounds1 ?? 0)),
       team_b_rounds: Math.max(0, Math.trunc(rounds2 ?? 0)),
-      status: mapBo3Status(asString(game.status)),
+      status: gameStatus,
     });
   });
 
@@ -314,6 +383,10 @@ function parseBo3MatchesPayload(sanitized: unknown): Bo3MatchEnrichment[] {
     const rec = asRecord(item);
     if (!rec) continue;
 
+    // Keep CS2/CS:GO matches only (BO3.gg discipline_id = 1)
+    const disciplineId = asNumber(rec.discipline_id);
+    if (disciplineId !== null && disciplineId !== 1) continue;
+
     const teamsArr = asArray(rec.teams);
     const team1 = extractTeamInfo(
       rec.team1 ?? rec.team_1 ?? teamsArr[0],
@@ -326,7 +399,14 @@ function parseBo3MatchesPayload(sanitized: unknown): Bo3MatchEnrichment[] {
     if (!team1 || !team2) continue;
 
     const vetos = extractMapVetos(rec);
-    const mapScores = extractMapScores(rec, team1.id, team2.id, vetos);
+    const mapScores = extractMapScores(
+      rec,
+      team1.id,
+      team1.name,
+      team2.id,
+      team2.name,
+      vetos,
+    );
 
     const status = mapBo3Status(asString(rec.status));
     const team1Score = Math.max(
@@ -353,8 +433,10 @@ function parseBo3MatchesPayload(sanitized: unknown): Bo3MatchEnrichment[] {
     parsed.push({
       bo3_id: String(rawId),
       status,
+      team1_ps_id: team1.psId,
       team1_name: team1.name,
       team1_acronym: team1.acronym,
+      team2_ps_id: team2.psId,
       team2_name: team2.name,
       team2_acronym: team2.acronym,
       team1_score: team1Score,
@@ -430,7 +512,7 @@ export async function fetchBo3EnrichmentMatches(): Promise<
 
   try {
     const endpoints = [
-      "/matches?scope=widget-matches&page[offset]=0&page[limit]=25&sort=-start_date&filter[matches.status][in]=current,finished&filter[matches.discipline_id][eq]=1&with=teams,games,map_vetos",
+      "/matches?page[offset]=0&page[limit]=30&sort=-start_date&filter[matches.status][in]=current,finished&filter[matches.tier][in]=s,a&with=teams,games",
     ];
 
     const settled = await Promise.allSettled(
@@ -479,10 +561,15 @@ function buildTeamTokens(name: string, acronym: string | null): Set<string> {
 
 function teamsMatch(
   psTeam: NormalizedTeamUpsert | undefined,
+  bo3PsId: number | null,
   bo3Name: string,
   bo3Acronym: string | null,
 ): boolean {
   if (!psTeam) return false;
+  if (bo3PsId !== null && psTeam.pandascore_id === bo3PsId) {
+    return true;
+  }
+
   const psTokens = buildTeamTokens(psTeam.name, psTeam.acronym);
   const bo3Tokens = buildTeamTokens(bo3Name, bo3Acronym);
 
@@ -547,12 +634,32 @@ export function enrichPandaScoreMatchesWithBo3(
 
     for (const candidate of bo3Matches) {
       const direct =
-        teamsMatch(teamA, candidate.team1_name, candidate.team1_acronym) &&
-        teamsMatch(teamB, candidate.team2_name, candidate.team2_acronym);
+        teamsMatch(
+          teamA,
+          candidate.team1_ps_id,
+          candidate.team1_name,
+          candidate.team1_acronym,
+        ) &&
+        teamsMatch(
+          teamB,
+          candidate.team2_ps_id,
+          candidate.team2_name,
+          candidate.team2_acronym,
+        );
       const swapped =
         !direct &&
-        teamsMatch(teamA, candidate.team2_name, candidate.team2_acronym) &&
-        teamsMatch(teamB, candidate.team1_name, candidate.team1_acronym);
+        teamsMatch(
+          teamA,
+          candidate.team2_ps_id,
+          candidate.team2_name,
+          candidate.team2_acronym,
+        ) &&
+        teamsMatch(
+          teamB,
+          candidate.team1_ps_id,
+          candidate.team1_name,
+          candidate.team1_acronym,
+        );
 
       if (!direct && !swapped) continue;
 
