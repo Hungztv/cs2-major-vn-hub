@@ -3,6 +3,7 @@
 import Link from "next/link";
 import {
   useDeferredValue,
+  useEffect,
   useMemo,
   useState,
   useSyncExternalStore,
@@ -11,7 +12,12 @@ import {
   CalendarClock,
   CheckCircle2,
   Clock,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  Film,
   MapPin,
+  Play,
   Radio,
   Search,
   Star,
@@ -20,6 +26,9 @@ import {
 } from "lucide-react";
 import { MatchCard } from "@/components/MatchCard";
 import { useFollowedTeams } from "@/hooks/useFollowedTeams";
+import { useSpoilerFree } from "@/hooks/useSpoilerFree";
+import type { YouTubeHighlightVideo } from "@/lib/adapters/youtube-rss";
+import { formatVnFullDateTime } from "@/lib/format-time";
 import type { MatchWithRelations, Team, Tournament } from "@/types/database";
 
 type FilterKey = "all" | "live" | "scheduled" | "finished";
@@ -27,6 +36,7 @@ type FilterKey = "all" | "live" | "scheduled" | "finished";
 interface MatchCenterClientProps {
   tournament: Tournament;
   matches: readonly MatchWithRelations[];
+  highlights?: readonly YouTubeHighlightVideo[];
 }
 
 interface TournamentFilterOption {
@@ -94,6 +104,7 @@ function matchesSearchQuery(match: MatchWithRelations, query: string): boolean {
 export function MatchCenterClient({
   tournament,
   matches,
+  highlights = [],
 }: MatchCenterClientProps) {
   const [selectedTournamentId, setSelectedTournamentId] = useState<
     string | null
@@ -102,9 +113,41 @@ export function MatchCenterClient({
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedTeamId, setSelectedTeamId] = useState<string | null>(null);
   const [onlyFollowed, setOnlyFollowed] = useState(false);
+  const [activeHighlight, setActiveHighlight] =
+    useState<YouTubeHighlightVideo | null>(null);
+  const [modalTitleRevealed, setModalTitleRevealed] = useState(false);
 
   const deferredSearch = useDeferredValue(searchQuery.trim().toLowerCase());
   const { followedTeamIds, followedSet, toggleFollowTeam } = useFollowedTeams();
+  const { isSpoilerFree } = useSpoilerFree();
+
+  useEffect(() => {
+    if (!activeHighlight) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setActiveHighlight(null);
+      }
+    };
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    window.addEventListener("keydown", handleKeyDown);
+
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [activeHighlight]);
+
+  const openHighlightModal = (video: YouTubeHighlightVideo) => {
+    setModalTitleRevealed(false);
+    setActiveHighlight(video);
+  };
+
+  const closeHighlightModal = () => {
+    setActiveHighlight(null);
+    setModalTitleRevealed(false);
+  };
 
   const nowMs = useSyncExternalStore(
     subscribeClock,
@@ -360,6 +403,103 @@ export function MatchCenterClient({
           </div>
         </div>
       </section>
+
+      {/* Latest CS2 Highlights Section (4-col desktop grid / horizontal scroll mobile) */}
+      {highlights.length > 0 ? (
+        <section aria-label="Highlight mới nhất" className="space-y-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-2.5">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-cs2-t/15 text-cs2-t">
+                <Film className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <h2 className="text-base font-extrabold tracking-tight text-text-primary sm:text-lg">
+                Highlight mới nhất
+              </h2>
+              <span className="rounded-full bg-bg-elevated px-2.5 py-0.5 font-mono text-xs font-bold text-text-secondary tabular-nums">
+                {highlights.length}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2 text-xs text-text-muted">
+              {isSpoilerFree ? (
+                <span className="inline-flex items-center gap-1 rounded-md border border-cs2-t/40 bg-cs2-t/10 px-2 py-0.5 font-semibold text-cs2-t">
+                  <EyeOff className="h-3 w-3" aria-hidden="true" />
+                  <span>Đang che spoiler</span>
+                </span>
+              ) : (
+                <span className="font-mono">YouTube RSS · Tự động cập nhật</span>
+              )}
+            </div>
+          </div>
+
+          <div className="-mx-4 flex snap-x snap-mandatory gap-3.5 overflow-x-auto px-4 pb-2 sm:mx-0 sm:px-0 lg:grid lg:grid-cols-4 lg:gap-4 lg:overflow-visible lg:pb-0">
+            {highlights.map((video) => (
+              <button
+                key={video.videoId}
+                type="button"
+                onClick={() => openHighlightModal(video)}
+                className="cs2-card-shadow group flex w-[264px] shrink-0 snap-start cursor-pointer flex-col overflow-hidden rounded-xl border border-border-subtle bg-bg-surface text-left transition-all hover:border-cs2-t/60 sm:w-[280px] lg:w-auto lg:shrink"
+              >
+                <div className="relative aspect-video w-full overflow-hidden bg-black">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={video.thumbnailUrl}
+                    alt={
+                      isSpoilerFree
+                        ? "Thumbnail video highlight đã làm mờ chống spoiler"
+                        : video.title
+                    }
+                    loading="lazy"
+                    className={`h-full w-full object-cover transition-transform duration-300 ${
+                      isSpoilerFree
+                        ? "scale-110 blur-lg brightness-45"
+                        : "group-hover:scale-105"
+                    }`}
+                  />
+
+                  {isSpoilerFree ? (
+                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-black/45 p-3 text-center text-white">
+                      <span className="flex h-9 w-9 items-center justify-center rounded-full border border-white/20 bg-black/65 text-cs2-t backdrop-blur-sm transition-transform group-hover:scale-105">
+                        <EyeOff className="h-4 w-4" aria-hidden="true" />
+                      </span>
+                      <span className="text-[11px] leading-snug font-semibold text-white/95">
+                        Video Highlight — Bấm để xem (đã ẩn tiêu đề)
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="absolute inset-0 flex items-center justify-center bg-black/20 transition-colors group-hover:bg-black/35">
+                      <span className="flex h-10 w-10 items-center justify-center rounded-full bg-black/75 text-white shadow-md transition-transform group-hover:scale-110 group-hover:bg-cs2-t group-hover:text-cs2-t-fg">
+                        <Play
+                          className="h-4 w-4 translate-x-0.5 fill-current"
+                          aria-hidden="true"
+                        />
+                      </span>
+                    </div>
+                  )}
+
+                  <span className="absolute right-2 bottom-2 rounded bg-black/80 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white backdrop-blur-sm">
+                    {video.channelName}
+                  </span>
+                </div>
+
+                <div className="flex flex-1 flex-col justify-between gap-2 p-3">
+                  <p className="line-clamp-2 text-xs leading-snug font-bold text-text-primary transition-colors group-hover:text-cs2-t sm:text-[13px]">
+                    {isSpoilerFree
+                      ? "Video Highlight — Bấm để xem (đã ẩn tiêu đề)"
+                      : video.title}
+                  </p>
+                  <div className="flex items-center justify-between gap-2 font-mono text-[11px] text-text-muted tabular-nums">
+                    <span className="truncate">{video.channelName}</span>
+                    <span className="shrink-0">
+                      {formatVnFullDateTime(video.publishedAt).split(" ")[0]}
+                    </span>
+                  </div>
+                </div>
+              </button>
+            ))}
+          </div>
+        </section>
+      ) : null}
 
       {/* Filter Controls: Tournament Quick Filter + Status Tabs + Team Search */}
       <section aria-label="Bộ lọc trận đấu" className="space-y-3.5">
@@ -724,6 +864,106 @@ export function MatchCenterClient({
           </button>
         </div>
       )}
+
+      {/* Direct In-Page YouTube Highlight Player Modal */}
+      {activeHighlight ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Trình phát Video Highlight CS2"
+          onClick={closeHighlightModal}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm sm:p-6"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-4xl overflow-hidden rounded-2xl border border-border-subtle bg-bg-surface shadow-2xl"
+          >
+            {/* Modal Header */}
+            <div className="flex items-start justify-between gap-3 border-b border-border-subtle px-4 py-3 sm:px-5">
+              <div className="min-w-0 space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1 rounded bg-cs2-t/15 px-2 py-0.5 font-mono text-[11px] font-bold text-cs2-t">
+                    <Film className="h-3 w-3" aria-hidden="true" />
+                    HIGHLIGHT
+                  </span>
+                  <span className="text-xs font-semibold text-text-primary">
+                    {activeHighlight.channelName}
+                  </span>
+                  <span className="font-mono text-xs text-text-muted tabular-nums">
+                    {formatVnFullDateTime(activeHighlight.publishedAt)}
+                  </span>
+                </div>
+
+                {isSpoilerFree && !modalTitleRevealed ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-text-secondary sm:text-sm">
+                      <EyeOff
+                        className="h-3.5 w-3.5 shrink-0 text-cs2-t"
+                        aria-hidden="true"
+                      />
+                      <span>Video Highlight — Đã ẩn tiêu đề chống spoiler</span>
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setModalTitleRevealed(true)}
+                      className="inline-flex min-h-[26px] cursor-pointer items-center gap-1 rounded border border-cs2-t/40 bg-cs2-t/10 px-2 text-[11px] font-semibold text-cs2-t hover:bg-cs2-t/20"
+                    >
+                      <Eye className="h-3 w-3" aria-hidden="true" />
+                      <span>Hiện tiêu đề</span>
+                    </button>
+                  </div>
+                ) : (
+                  <h3 className="line-clamp-2 text-sm font-bold text-text-primary sm:text-base">
+                    {activeHighlight.title}
+                  </h3>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={closeHighlightModal}
+                aria-label="Đóng trình phát highlight"
+                className="inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border-subtle bg-bg-primary text-text-secondary transition-colors hover:border-border-strong hover:text-text-primary"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            {/* Embedded 16:9 YouTube No-Cookie Player */}
+            <div className="relative aspect-video w-full bg-black">
+              <iframe
+                key={activeHighlight.videoId}
+                src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(activeHighlight.videoId)}?rel=0&modestbranding=1&autoplay=1`}
+                title={
+                  isSpoilerFree && !modalTitleRevealed
+                    ? "Video Highlight CS2"
+                    : activeHighlight.title
+                }
+                className="h-full w-full border-0"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                allowFullScreen
+                referrerPolicy="strict-origin-when-cross-origin"
+              />
+            </div>
+
+            {/* Modal Footer */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle bg-bg-primary/60 px-4 py-2.5 sm:px-5">
+              <span className="text-xs text-text-muted">
+                Nhấn ESC hoặc bấm ra ngoài để đóng
+              </span>
+              <a
+                href={activeHighlight.videoUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-cs2-t/50 bg-cs2-t/15 px-3 text-xs font-bold text-cs2-t transition-colors hover:bg-cs2-t hover:text-cs2-t-fg"
+              >
+                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Mở trên YouTube</span>
+              </a>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

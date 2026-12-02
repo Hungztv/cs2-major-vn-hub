@@ -10,6 +10,11 @@ import {
   type NormalizedTeamPlayer,
 } from "@/lib/adapters/pandascore";
 import {
+  fetchYouTubeCs2Highlights,
+  findHighlightForMatch,
+  type YouTubeHighlightVideo,
+} from "@/lib/adapters/youtube-rss";
+import {
   getMatchByIdOrSlug as getMockMatchByIdOrSlug,
   HYDRATED_MATCHES,
   MOCK_PLAYOFFS_BRACKET,
@@ -60,6 +65,15 @@ export interface PlayoffsDataset {
   bracket: PlayoffsBracket;
   source: "supabase" | "cache" | "mock";
 }
+
+export type MatchDetailWithHighlight = MatchWithRelations & {
+  highlightVideo?: YouTubeHighlightVideo | null;
+};
+
+export type { YouTubeHighlightVideo };
+
+const HIGHLIGHTS_CACHE_KEY = "cs2:youtube:highlights:v1";
+const HIGHLIGHTS_TTL_SECONDS = 1_800; // 30 minutes
 
 const TOURNAMENT_COLUMNS =
   "id,slug,name,short_name,tier,location,organizer,current_stage,status,start_at,end_at,logo_url,pandascore_id,liquipedia_page,source_attribution,created_at,updated_at";
@@ -283,16 +297,64 @@ export const getMatches = cache(async (): Promise<MatchesDataset> => {
   }
 });
 
+const getAllCs2Highlights = cache(async (): Promise<YouTubeHighlightVideo[]> => {
+  try {
+    const cached = await cacheGet<YouTubeHighlightVideo[]>(HIGHLIGHTS_CACHE_KEY);
+    if (cached && cached.length > 0) {
+      return cached;
+    }
+
+    const fetched = await fetchYouTubeCs2Highlights();
+    if (fetched.length > 0) {
+      await cacheSet(HIGHLIGHTS_CACHE_KEY, fetched, HIGHLIGHTS_TTL_SECONDS);
+    }
+    return fetched;
+  } catch (err) {
+    console.warn("[data-service] Failed to load CS2 YouTube highlights:", err);
+    return [];
+  }
+});
+
 /**
- * Fetches a single match by UUID or slug.
+ * Fetches the latest CS2 highlight / recap / best moments videos from public YouTube RSS feeds.
+ * Cached for 30 minutes in Redis (and via Next.js fetch revalidate).
+ */
+export const getLatestHighlights = cache(
+  async (limit = 8): Promise<YouTubeHighlightVideo[]> => {
+    const all = await getAllCs2Highlights();
+    return all.slice(0, Math.max(0, limit));
+  },
+);
+
+async function attachHighlightVideo(
+  match: MatchWithRelations,
+): Promise<MatchDetailWithHighlight> {
+  if (!match.team_a || !match.team_b) {
+    return { ...match, highlightVideo: null };
+  }
+  try {
+    const highlights = await getAllCs2Highlights();
+    const highlightVideo = findHighlightForMatch(
+      highlights,
+      match.team_a,
+      match.team_b,
+    );
+    return { ...match, highlightVideo };
+  } catch {
+    return { ...match, highlightVideo: null };
+  }
+}
+
+/**
+ * Fetches a single match by UUID or slug and attaches a matching CS2 YouTube highlight if found.
  * Falls back gracefully to mock data when Supabase is unconfigured or empty.
  */
 export const getMatchById = cache(
-  async (idOrSlug: string): Promise<MatchWithRelations | null> => {
+  async (idOrSlug: string): Promise<MatchDetailWithHighlight | null> => {
     const cacheKey = CACHE_KEYS.matchById(idOrSlug);
     const cached = await cacheGet<MatchWithRelations>(cacheKey);
     if (cached) {
-      return cached;
+      return attachHighlightVideo(cached);
     }
 
     const dataset = await getMatches();
@@ -304,13 +366,13 @@ export const getMatchById = cache(
       if (dataset.source !== "mock") {
         await cacheSet(cacheKey, found, CACHE_TTL_SECONDS.matchDetail);
       }
-      return found;
+      return attachHighlightVideo(found);
     }
 
     // Allow mock matches (including fallback Playoffs matches) if not present in DB
     const mockFallback = getMockMatchByIdOrSlug(idOrSlug);
     if (mockFallback) {
-      return mockFallback;
+      return attachHighlightVideo(mockFallback);
     }
 
     return null;
