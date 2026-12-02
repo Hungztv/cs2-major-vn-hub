@@ -11,6 +11,7 @@ import {
   Sun,
   Trophy,
 } from "lucide-react";
+import { CoffeeSupportButton } from "@/components/CoffeeSupportButton";
 import { useSpoilerFree } from "@/hooks/useSpoilerFree";
 import { useTheme } from "@/hooks/useTheme";
 
@@ -101,8 +102,10 @@ export function Navbar({ primaryLiveMatchId }: NavbarProps) {
             </nav>
           </div>
 
-          {/* Right Controls: Theme Toggle + Global Spoiler-Free Toggle */}
-          <div className="flex shrink-0 items-center gap-2">
+          {/* Right Controls: Coffee Support + Theme Toggle + Global Spoiler-Free Toggle */}
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <CoffeeSupportButton variant="navbar" />
+
             <button
               type="button"
               onClick={toggleTheme}
