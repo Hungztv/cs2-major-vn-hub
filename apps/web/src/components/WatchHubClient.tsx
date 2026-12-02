@@ -1,0 +1,649 @@
+"use client";
+
+import Link from "next/link";
+import { useMemo, useState, useSyncExternalStore } from "react";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Clock,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  Globe,
+  Mic,
+  Radio,
+  ShieldAlert,
+  Tv,
+  Users,
+} from "lucide-react";
+import { TeamLogo } from "@/components/TeamLogo";
+import { useSpoilerFree } from "@/hooks/useSpoilerFree";
+import {
+  formatMapName,
+  formatViewerCount,
+  formatVnFullDateTime,
+} from "@/lib/format-time";
+import type { MatchWithRelations, StreamWithCaster } from "@/types/database";
+
+interface WatchHubClientProps {
+  match: MatchWithRelations;
+}
+
+function subscribeNoop(): () => void {
+  return () => {};
+}
+
+function getClientHostname(): string | null {
+  if (typeof window === "undefined") return null;
+  return window.location.hostname || "localhost";
+}
+
+function getServerHostname(): string | null {
+  return null;
+}
+
+function getPlatformDisplayName(platform: StreamWithCaster["platform"]): string {
+  if (platform === "youtube") return "YouTube";
+  if (platform === "twitch") return "Twitch";
+  return "Kick";
+}
+
+function buildOfficialEmbedSrc(
+  stream: StreamWithCaster,
+  hostname: string | null,
+): string | null {
+  if (!stream.is_embeddable) return null;
+
+  if (stream.platform === "youtube") {
+    const separator = stream.embed_url.includes("?") ? "&" : "?";
+    return `${stream.embed_url}${separator}rel=0&modestbranding=1`;
+  }
+
+  if (stream.platform === "twitch") {
+    if (!hostname) return null;
+    const parents = new Set<string>([hostname]);
+    const configuredDomain = process.env.NEXT_PUBLIC_APP_DOMAIN;
+    if (configuredDomain && configuredDomain.trim().length > 0) {
+      parents.add(configuredDomain.trim());
+    }
+    const parentQuery = Array.from(parents)
+      .map((host) => `parent=${encodeURIComponent(host)}`)
+      .join("&");
+    const channel = encodeURIComponent(stream.external_stream_id);
+    return `https://player.twitch.tv/?channel=${channel}&${parentQuery}&autoplay=false`;
+  }
+
+  return stream.embed_url;
+}
+
+export function WatchHubClient({ match }: WatchHubClientProps) {
+  const { isSpoilerFree, shouldHide, isLocallyRevealed, toggleLocalReveal } =
+    useSpoilerFree();
+  const hostname = useSyncExternalStore(
+    subscribeNoop,
+    getClientHostname,
+    getServerHostname,
+  );
+
+  const [selectedStreamId, setSelectedStreamId] = useState<string>(
+    () => match.streams[0]?.id ?? "",
+  );
+  const [fallbackIds, setFallbackIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+
+  const vnStreams = useMemo(
+    () => match.streams.filter((s) => s.caster.language === "vi"),
+    [match.streams],
+  );
+  const officialStreams = useMemo(
+    () =>
+      match.streams.filter(
+        (s) => s.caster.language !== "vi" || s.caster.is_official,
+      ),
+    [match.streams],
+  );
+
+  const activeStream = useMemo(
+    () =>
+      match.streams.find((s) => s.id === selectedStreamId) ??
+      match.streams[0] ??
+      null,
+    [match.streams, selectedStreamId],
+  );
+
+  const isLive = match.status === "live";
+  const isFinished = match.status === "finished";
+  const hasScore = isLive || isFinished;
+  const hideResult = hasScore && shouldHide(match.id);
+  const revealedLocally = isSpoilerFree && isLocallyRevealed(match.id);
+
+  const teamAWon =
+    !hideResult && isFinished && match.winner_id === match.team_a_id;
+  const teamBWon =
+    !hideResult && isFinished && match.winner_id === match.team_b_id;
+
+  const isManuallyFallback = activeStream
+    ? fallbackIds.has(activeStream.id)
+    : false;
+  const embedSrc = activeStream
+    ? buildOfficialEmbedSrc(activeStream, hostname)
+    : null;
+  const showFallback =
+    !activeStream || !activeStream.is_embeddable || isManuallyFallback;
+
+  const platformName = activeStream
+    ? getPlatformDisplayName(activeStream.platform)
+    : "Nền tảng gốc";
+
+  const handleTriggerFallback = (streamId: string) => {
+    setFallbackIds((prev) => {
+      const next = new Set(prev);
+      next.add(streamId);
+      return next;
+    });
+  };
+
+  const handleRetryEmbed = (streamId: string) => {
+    setFallbackIds((prev) => {
+      const next = new Set(prev);
+      next.delete(streamId);
+      return next;
+    });
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Top Breadcrumb */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Link
+          href="/"
+          className="inline-flex min-h-[44px] items-center gap-2 rounded-md border border-border-subtle bg-bg-surface px-3 text-xs font-semibold text-text-secondary transition-colors hover:border-[#394254] hover:text-text-primary sm:min-h-[38px]"
+        >
+          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+          <span>Quay lại Lịch đấu</span>
+        </Link>
+
+        <div className="flex flex-wrap items-center gap-2 text-xs text-text-secondary">
+          <span>{match.tournament.short_name}</span>
+          <span className="text-text-muted">/</span>
+          <span className="font-mono font-semibold text-text-primary">
+            BO{match.best_of}
+          </span>
+          {match.swiss_record ? (
+            <>
+              <span className="text-text-muted">/</span>
+              <span className="font-mono text-text-secondary">
+                Nhánh {match.swiss_record}
+              </span>
+            </>
+          ) : null}
+        </div>
+      </div>
+
+      {/* Main Watch Grid: Player (left/top) + Stream Switcher (right/below) */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1fr_340px]">
+        {/* Left Column: Video Player + Action Bar */}
+        <div className="space-y-3">
+          {/* Sticky 16:9 Player on Mobile */}
+          <div className="sticky top-14 z-20 -mx-4 overflow-hidden border-y border-border-subtle bg-black sm:mx-0 sm:rounded-xl sm:border lg:static">
+            <div className="relative aspect-video w-full bg-bg-primary">
+              {showFallback ? (
+                <div className="cs2-tactical-grid flex h-full w-full flex-col items-center justify-center p-5 text-center sm:p-8">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-full border border-status-eliminated/40 bg-status-eliminated/15 text-status-eliminated">
+                    <ShieldAlert className="h-6 w-6" aria-hidden="true" />
+                  </div>
+
+                  <h2 className="mt-3 text-base font-bold text-text-primary sm:text-lg">
+                    {activeStream && !activeStream.is_embeddable
+                      ? "Kênh phát sóng đã tắt quyền nhúng (Embed)"
+                      : "Không thể tải trình phát nhúng"}
+                  </h2>
+
+                  <p className="mt-1.5 max-w-md text-xs leading-relaxed text-text-secondary sm:text-sm">
+                    {activeStream && !activeStream.is_embeddable
+                      ? `${activeStream.caster.name} chỉ cho phép xem trực tiếp trên ${platformName}. Bạn có thể mở luồng chính chủ bằng nút bên dưới hoặc chọn một kênh khác.`
+                      : `Trình duyệt hoặc trình chặn quảng cáo có thể đang ngăn khung phát từ ${platformName}. Hãy mở trực tiếp trên nền tảng gốc để ủng hộ caster.`}
+                  </p>
+
+                  <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+                    {activeStream ? (
+                      <a
+                        href={activeStream.stream_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex min-h-[44px] items-center gap-2 rounded-md bg-cs2-t px-4 text-sm font-bold text-bg-primary transition-colors hover:bg-[#f0b454]"
+                      >
+                        <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                        <span>Mở trên {platformName}</span>
+                      </a>
+                    ) : null}
+
+                    {activeStream &&
+                    activeStream.is_embeddable &&
+                    isManuallyFallback ? (
+                      <button
+                        type="button"
+                        onClick={() => handleRetryEmbed(activeStream.id)}
+                        className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-md border border-border-subtle bg-bg-elevated px-4 text-xs font-semibold text-text-primary hover:border-text-muted"
+                      >
+                        Thử tải lại khung phát
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              ) : embedSrc ? (
+                <iframe
+                  key={`${activeStream.id}-${hostname ?? "ssr"}`}
+                  src={embedSrc}
+                  title={activeStream.title}
+                  className="h-full w-full border-0"
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+                  allowFullScreen
+                  referrerPolicy="strict-origin-when-cross-origin"
+                />
+              ) : (
+                <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-xs text-text-secondary">
+                  <Tv className="h-6 w-6 text-cs2-ct" aria-hidden="true" />
+                  <span>Đang khởi tạo trình phát {platformName}...</span>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Stream Info & Always-visible Open Original Platform Bar */}
+          {activeStream ? (
+            <div className="flex flex-col gap-3 rounded-xl border border-border-subtle bg-bg-surface p-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0 space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  {activeStream.status === "live" ? (
+                    <span className="inline-flex items-center gap-1.5 rounded bg-status-live/15 px-2 py-0.5 font-mono text-[11px] font-bold text-status-live">
+                      <span className="animate-live-beacon h-1.5 w-1.5 rounded-full bg-status-live" />
+                      LIVE
+                    </span>
+                  ) : activeStream.status === "upcoming" ? (
+                    <span className="rounded bg-cs2-t/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-cs2-t">
+                      SẮP CHIẾU
+                    </span>
+                  ) : (
+                    <span className="rounded bg-bg-elevated px-2 py-0.5 font-mono text-[11px] font-semibold text-text-secondary">
+                      VOD / PHÁT LẠI
+                    </span>
+                  )}
+
+                  <span
+                    className={`rounded px-2 py-0.5 text-[11px] font-bold ${
+                      activeStream.caster.language === "vi"
+                        ? "bg-cs2-ct/20 text-cs2-ct"
+                        : "bg-bg-elevated text-text-secondary"
+                    }`}
+                  >
+                    {activeStream.caster.language === "vi"
+                      ? "Tiếng Việt"
+                      : "Chính thức (EN)"}
+                  </span>
+
+                  <span className="text-xs font-semibold text-text-primary">
+                    {activeStream.caster.name}
+                  </span>
+
+                  {activeStream.viewer_count > 0 ? (
+                    <span className="inline-flex items-center gap-1 font-mono text-xs text-text-muted tabular-nums">
+                      <Users className="h-3.5 w-3.5" aria-hidden="true" />
+                      {formatViewerCount(activeStream.viewer_count)}
+                    </span>
+                  ) : null}
+                </div>
+
+                <p className="truncate text-xs text-text-secondary sm:text-sm">
+                  {activeStream.title}
+                </p>
+              </div>
+
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                {activeStream.is_embeddable && !isManuallyFallback ? (
+                  <button
+                    type="button"
+                    onClick={() => handleTriggerFallback(activeStream.id)}
+                    className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-md border border-border-subtle bg-bg-primary px-3 text-xs font-medium text-text-secondary transition-colors hover:border-text-muted hover:text-text-primary sm:min-h-[40px]"
+                    title="Chuyển sang giao diện dự phòng nếu trình phát không tải"
+                  >
+                    <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Lỗi phát?</span>
+                  </button>
+                ) : null}
+
+                <a
+                  href={activeStream.stream_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-md border border-cs2-t/60 bg-cs2-t/15 px-3.5 text-xs font-bold text-cs2-t transition-colors hover:bg-cs2-t hover:text-bg-primary sm:min-h-[40px]"
+                >
+                  <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                  <span>Mở trên {platformName}</span>
+                </a>
+              </div>
+            </div>
+          ) : null}
+        </div>
+
+        {/* Right Column: 1-Click Stream Switcher */}
+        <aside
+          aria-label="Chọn luồng phát sóng"
+          className="space-y-4 rounded-xl border border-border-subtle bg-bg-surface p-4"
+        >
+          <div className="flex items-center justify-between border-b border-border-subtle pb-3">
+            <h2 className="flex items-center gap-2 text-sm font-bold text-text-primary">
+              <Radio className="h-4 w-4 text-status-live" aria-hidden="true" />
+              <span>Chuyển luồng 1 chạm</span>
+            </h2>
+            <span className="font-mono text-xs text-text-muted tabular-nums">
+              {match.streams.length} kênh
+            </span>
+          </div>
+
+          {/* Group 1: Vietnamese Casters */}
+          <div className="space-y-2">
+            <p className="flex items-center gap-1.5 text-xs font-semibold text-cs2-ct">
+              <Mic className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Bình luận Tiếng Việt</span>
+            </p>
+            {vnStreams.length > 0 ? (
+              <div className="space-y-2">
+                {vnStreams.map((stream) => (
+                  <StreamOptionButton
+                    key={stream.id}
+                    stream={stream}
+                    isSelected={activeStream?.id === stream.id}
+                    onSelect={() => setSelectedStreamId(stream.id)}
+                  />
+                ))}
+              </div>
+            ) : (
+              <p className="rounded-md border border-border-subtle bg-bg-primary/60 p-3 text-xs text-text-muted">
+                Chưa phát hiện luồng BLV Việt Nam cho trận này.
+              </p>
+            )}
+          </div>
+
+          {/* Group 2: Official Broadcast */}
+          <div className="space-y-2 pt-1">
+            <p className="flex items-center gap-1.5 text-xs font-semibold text-text-secondary">
+              <Globe className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Luồng chính thức</span>
+            </p>
+            {officialStreams.length > 0 ? (
+              <div className="space-y-2">
+                {officialStreams.map((stream) => (
+                  <StreamOptionButton
+                    key={stream.id}
+                    stream={stream}
+                    isSelected={activeStream?.id === stream.id}
+                    onSelect={() => setSelectedStreamId(stream.id)}
+                  />
+                ))}
+              </div>
+            ) : (
+              <p className="rounded-md border border-border-subtle bg-bg-primary/60 p-3 text-xs text-text-muted">
+                Chưa có luồng quốc tế chính thức.
+              </p>
+            )}
+          </div>
+        </aside>
+      </div>
+
+      {/* Bottom Match Information & Scoreboard Bar (Spoiler-Free Aware) */}
+      <section
+        aria-label="Thông tin trận đấu"
+        className="rounded-xl border border-border-subtle bg-bg-surface p-4 sm:p-5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-sm font-bold text-text-primary sm:text-base">
+              {match.team_a?.name ?? "TBD"} vs {match.team_b?.name ?? "TBD"}
+            </h1>
+            {match.round_label ? (
+              <span className="rounded border border-border-subtle bg-bg-elevated px-2 py-0.5 text-xs font-semibold text-text-secondary">
+                {match.round_label}
+              </span>
+            ) : null}
+          </div>
+
+          <div className="flex items-center gap-1.5 font-mono text-xs text-text-secondary tabular-nums">
+            <Clock className="h-3.5 w-3.5 text-cs2-t" aria-hidden="true" />
+            <span>{formatVnFullDateTime(match.scheduled_at)}</span>
+          </div>
+        </div>
+
+        {/* Scoreboard Row */}
+        <div className="mt-4 grid grid-cols-[1fr_auto_1fr] items-center gap-3">
+          <div className="flex min-w-0 items-center justify-end gap-3 text-right">
+            <div className="min-w-0">
+              <p
+                className={`truncate text-sm font-bold sm:text-lg ${
+                  teamBWon ? "text-text-secondary" : "text-text-primary"
+                }`}
+              >
+                {match.team_a?.name ?? "Chưa xác định"}
+              </p>
+              <p className="text-xs text-text-muted">
+                {match.team_a?.region ?? "Europe"}
+              </p>
+            </div>
+            <TeamLogo team={match.team_a} size="lg" />
+          </div>
+
+          <div className="flex flex-col items-center gap-1.5 px-2">
+            {hasScore ? (
+              hideResult ? (
+                <>
+                  <div className="rounded-md border border-border-subtle bg-bg-primary px-4 py-1.5 font-mono text-xl font-bold text-text-muted select-none">
+                    <span className="blur-[6px]">0 - 0</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => toggleLocalReveal(match.id)}
+                    className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-md border border-cs2-t/50 bg-cs2-t/15 px-3 text-xs font-semibold text-cs2-t hover:bg-cs2-t/25"
+                  >
+                    <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Bấm để xem tỷ số</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <div className="flex items-center gap-2.5 rounded-md border border-border-subtle bg-bg-primary px-4 py-1.5 font-mono text-2xl font-bold tabular-nums">
+                    <span
+                      className={
+                        teamAWon
+                          ? "text-status-qualified"
+                          : "text-text-primary"
+                      }
+                    >
+                      {match.team_a_score}
+                    </span>
+                    <span className="text-text-muted">-</span>
+                    <span
+                      className={
+                        teamBWon
+                          ? "text-status-qualified"
+                          : "text-text-primary"
+                      }
+                    >
+                      {match.team_b_score}
+                    </span>
+                  </div>
+                  {revealedLocally ? (
+                    <button
+                      type="button"
+                      onClick={() => toggleLocalReveal(match.id)}
+                      className="inline-flex min-h-[32px] cursor-pointer items-center gap-1 text-xs text-text-muted hover:text-text-secondary"
+                    >
+                      <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Ẩn tỷ số lại</span>
+                    </button>
+                  ) : null}
+                </>
+              )
+            ) : (
+              <span className="rounded-md border border-border-subtle bg-bg-primary px-4 py-1.5 font-mono text-sm font-bold text-text-secondary">
+                VS
+              </span>
+            )}
+          </div>
+
+          <div className="flex min-w-0 items-center justify-start gap-3 text-left">
+            <TeamLogo team={match.team_b} size="lg" />
+            <div className="min-w-0">
+              <p
+                className={`truncate text-sm font-bold sm:text-lg ${
+                  teamAWon ? "text-text-secondary" : "text-text-primary"
+                }`}
+              >
+                {match.team_b?.name ?? "Chưa xác định"}
+              </p>
+              <p className="text-xs text-text-muted">
+                {match.team_b?.region ?? "Europe"}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Map-by-Map Breakdown */}
+        {match.map_scores.length > 0 ? (
+          <div className="mt-5 border-t border-border-subtle pt-4">
+            <h3 className="mb-3 text-xs font-semibold text-text-secondary">
+              Chi tiết từng map thi đấu
+            </h3>
+
+            {hideResult ? (
+              <div className="flex flex-col items-center justify-between gap-3 rounded-lg border border-border-subtle bg-bg-primary/70 p-4 text-center sm:flex-row sm:text-left">
+                <div className="flex items-center gap-2.5 text-xs text-text-secondary">
+                  <EyeOff
+                    className="h-4 w-4 shrink-0 text-cs2-t"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    Chế độ Chống Spoiler đang ẩn tỷ số từng map để tránh lộ kết
+                    quả trận đấu.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => toggleLocalReveal(match.id)}
+                  className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-cs2-t/50 bg-cs2-t/15 px-3.5 text-xs font-semibold text-cs2-t hover:bg-cs2-t/25 sm:min-h-[38px]"
+                >
+                  <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Hiện chi tiết map</span>
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                {match.map_scores.map((map) => (
+                  <div
+                    key={map.map_number}
+                    className={`flex items-center justify-between rounded-lg border px-3.5 py-2.5 ${
+                      map.status === "live"
+                        ? "border-status-live/50 bg-status-live/10"
+                        : "border-border-subtle bg-bg-primary/70"
+                    }`}
+                  >
+                    <div>
+                      <p className="text-xs text-text-muted">
+                        Map {map.map_number}
+                      </p>
+                      <p className="text-sm font-bold text-text-primary">
+                        {formatMapName(map.map_name)}
+                      </p>
+                    </div>
+
+                    <div className="text-right">
+                      {map.status === "scheduled" ? (
+                        <span className="font-mono text-xs text-text-muted">
+                          Chưa đấu
+                        </span>
+                      ) : (
+                        <>
+                          <p className="font-mono text-base font-bold text-text-primary tabular-nums">
+                            {map.team_a_rounds} - {map.team_b_rounds}
+                          </p>
+                          <p
+                            className={`text-[11px] font-medium ${
+                              map.status === "live"
+                                ? "text-status-live"
+                                : "text-text-muted"
+                            }`}
+                          >
+                            {map.status === "live"
+                              ? "Đang thi đấu"
+                              : "Hoàn thành"}
+                          </p>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : null}
+      </section>
+    </div>
+  );
+}
+
+interface StreamOptionButtonProps {
+  stream: StreamWithCaster;
+  isSelected: boolean;
+  onSelect: () => void;
+}
+
+function StreamOptionButton({
+  stream,
+  isSelected,
+  onSelect,
+}: StreamOptionButtonProps) {
+  const platformLabel = getPlatformDisplayName(stream.platform);
+
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      className={`flex min-h-[56px] w-full cursor-pointer items-center justify-between gap-2.5 rounded-lg border px-3 py-2.5 text-left transition-colors ${
+        isSelected
+          ? "border-cs2-t bg-bg-elevated text-text-primary"
+          : "border-border-subtle bg-bg-primary/60 text-text-secondary hover:border-[#394254] hover:text-text-primary"
+      }`}
+    >
+      <div className="min-w-0 space-y-0.5">
+        <div className="flex items-center gap-1.5">
+          <span className="truncate text-xs font-bold text-text-primary sm:text-sm">
+            {stream.caster.name}
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-text-muted">
+          <span className="font-mono font-medium text-text-secondary">
+            {platformLabel}
+          </span>
+          {!stream.is_embeddable ? (
+            <span className="rounded bg-status-eliminated/15 px-1.5 py-0.5 text-[10px] font-semibold text-red-300">
+              Tắt nhúng
+            </span>
+          ) : null}
+          {stream.status === "live" ? (
+            <span className="text-status-live">● Live</span>
+          ) : null}
+        </div>
+      </div>
+
+      <div className="shrink-0 text-right">
+        {stream.viewer_count > 0 ? (
+          <span className="font-mono text-xs font-semibold text-text-secondary tabular-nums">
+            {formatViewerCount(stream.viewer_count)}
+          </span>
+        ) : (
+          <span className="font-mono text-[11px] text-text-muted">VOD</span>
+        )}
+      </div>
+    </button>
+  );
+}

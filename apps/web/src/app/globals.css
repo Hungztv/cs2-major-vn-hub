@@ -1,0 +1,101 @@
+@import "tailwindcss";
+
+:root {
+  --bg-primary: #0f1115;
+  --bg-surface: #181b22;
+  --bg-elevated: #202531;
+  --border-subtle: #2a303d;
+  --text-primary: #f3f4f6;
+  --text-secondary: #9ca3af;
+  --text-muted: #6b7280;
+  --cs2-ct: #4a90e2;
+  --cs2-t: #e6a23c;
+  --status-live: #ef4444;
+  --status-qualified: #22c55e;
+  --status-eliminated: #dc2626;
+}
+
+@theme inline {
+  --color-bg-primary: var(--bg-primary);
+  --color-bg-surface: var(--bg-surface);
+  --color-bg-elevated: var(--bg-elevated);
+  --color-border-subtle: var(--border-subtle);
+  --color-text-primary: var(--text-primary);
+  --color-text-secondary: var(--text-secondary);
+  --color-text-muted: var(--text-muted);
+  --color-cs2-ct: var(--cs2-ct);
+  --color-cs2-t: var(--cs2-t);
+  --color-status-live: var(--status-live);
+  --color-status-qualified: var(--status-qualified);
+  --color-status-eliminated: var(--status-eliminated);
+
+  --font-sans: var(--font-be-vietnam-pro), ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+html {
+  color-scheme: dark;
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+}
+
+body {
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  min-height: 100dvh;
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Focus visibility for keyboard users */
+:focus-visible {
+  outline: 2px solid var(--cs2-t);
+  outline-offset: 2px;
+}
+
+/* Subtle tactical grid backdrop for header / hero banners */
+.cs2-tactical-grid {
+  background-image:
+    linear-gradient(to right, rgba(42, 48, 61, 0.28) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(42, 48, 61, 0.28) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+/* Custom sleek dark scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: var(--bg-primary);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-subtle);
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #3a4254;
+}
+
+@keyframes live-beacon {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.82);
+  }
+}
+
+.animate-live-beacon {
+  animation: live-beacon 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-live-beacon {
+    animation: none;
+  }
+}

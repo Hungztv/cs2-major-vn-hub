@@ -1,0 +1,49 @@
+import type { Metadata } from "next";
+import { Be_Vietnam_Pro, JetBrains_Mono } from "next/font/google";
+import { Footer } from "@/components/Footer";
+import { Navbar } from "@/components/Navbar";
+import { SpoilerFreeProvider } from "@/hooks/useSpoilerFree";
+import "./globals.css";
+
+const beVietnamPro = Be_Vietnam_Pro({
+  subsets: ["latin", "vietnamese"],
+  weight: ["400", "500", "600", "700", "800"],
+  variable: "--font-be-vietnam-pro",
+  display: "swap",
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ["latin"],
+  weight: ["500", "600", "700"],
+  variable: "--font-jetbrains-mono",
+  display: "swap",
+});
+
+export const metadata: Metadata = {
+  title: "CS2 Major VN Hub — Lịch đấu, Watch Hub & Cục diện Swiss",
+  description:
+    "Trạm theo dõi PGL Major Singapore 2026 dành cho cộng đồng Counter-Strike 2 Việt Nam: lịch thi đấu giờ VN (GMT+7), xem livestream chính chủ BLV Việt Nam và chế độ Chống Spoiler toàn cục.",
+};
+
+export default function RootLayout({
+  children,
+}: Readonly<{
+  children: React.ReactNode;
+}>) {
+  return (
+    <html
+      lang="vi"
+      className={`dark ${beVietnamPro.variable} ${jetbrainsMono.variable}`}
+    >
+      <body className="flex min-h-dvh flex-col bg-bg-primary text-text-primary antialiased">
+        <SpoilerFreeProvider>
+          <Navbar />
+          <main className="mx-auto w-full max-w-6xl flex-1 px-4 pt-5 pb-6 sm:pt-7">
+            {children}
+          </main>
+          <Footer />
+        </SpoilerFreeProvider>
+      </body>
+    </html>
+  );
+}
