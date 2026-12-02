@@ -1,11 +1,12 @@
 import { ShieldCheck } from "lucide-react";
+import { CoffeeSupportButton } from "@/components/CoffeeSupportButton";
 
 export function Footer() {
   return (
     <footer className="mt-12 border-t border-border-subtle bg-bg-surface/60 pb-20 sm:pb-8">
       <div className="mx-auto max-w-6xl space-y-4 px-4 py-8">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-4">
-          <div className="flex items-center gap-2 text-sm font-semibold text-text-primary">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle pb-4">
+          <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-text-primary">
             <ShieldCheck
               className="h-4 w-4 text-status-qualified"
               aria-hidden="true"
@@ -15,9 +16,13 @@ export function Footer() {
               Sạch 100% · Không cá cược · Giờ Việt Nam (GMT+7)
             </span>
           </div>
-          <span className="font-mono text-xs text-text-muted">
-            UTC → Asia/Ho_Chi_Minh
-          </span>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="font-mono text-xs text-text-muted">
+              UTC → Asia/Ho_Chi_Minh
+            </span>
+            <CoffeeSupportButton />
+          </div>
         </div>
 
         <div className="space-y-2 text-xs leading-relaxed text-text-muted">
