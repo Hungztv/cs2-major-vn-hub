@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Clock, Eye, EyeOff, Play, RotateCcw, Tv } from "lucide-react";
+import { Eye, EyeOff, Play, RotateCcw, Tv } from "lucide-react";
 import { TeamLogo } from "@/components/TeamLogo";
 import { useSpoilerFree } from "@/hooks/useSpoilerFree";
 import {
@@ -15,25 +15,6 @@ import type { MatchWithRelations } from "@/types/database";
 interface MatchCardProps {
   match: MatchWithRelations;
   nowMs: number | null;
-}
-
-function getStakesStyle(roundLabel: string | null): string {
-  if (!roundLabel) {
-    return "border-border-subtle bg-bg-elevated/70 text-text-secondary";
-  }
-  const lower = roundLabel.toLowerCase();
-  if (lower.includes("sinh tử") || lower.includes("elimination")) {
-    return "border-status-eliminated/35 bg-status-eliminated/12 text-status-eliminated";
-  }
-  if (
-    lower.includes("đi tiếp") ||
-    lower.includes("3-0") ||
-    lower.includes("chung kết") ||
-    lower.includes("grand final")
-  ) {
-    return "border-status-qualified/35 bg-status-qualified/12 text-status-qualified";
-  }
-  return "border-border-subtle bg-bg-elevated/70 text-text-secondary";
 }
 
 export function MatchCard({ match, nowMs }: MatchCardProps) {
@@ -69,318 +50,312 @@ export function MatchCard({ match, nowMs }: MatchCardProps) {
         0,
       )
     : 0;
+  const liveMap = isLive
+    ? match.map_scores.find((m) => m.status === "live") ?? null
+    : null;
 
   const tournamentLabel = match.tournament.short_name || match.tournament.name;
-  const stageContext = match.round_label
-    ? match.round_label
-    : match.swiss_record
-      ? `Swiss ${match.swiss_record}`
-      : match.stage === "playoffs"
-        ? "Playoffs"
-        : match.stage === "elimination"
-          ? "Vòng Swiss"
-          : match.stage === "opening"
-            ? "Opening Stage"
-            : null;
 
   const leftRailClass = isLive
     ? "border-l-[3px] border-l-status-live"
     : match.is_featured && isScheduled
       ? "border-l-[3px] border-l-cs2-t"
-      : "border-l-[3px] border-l-border-subtle";
+      : "border-l-[3px] border-l-transparent";
+
+  const ctaClassName = isLive
+    ? "bg-cs2-t text-cs2-t-fg hover:opacity-90"
+    : isScheduled
+      ? "border border-cs2-ct/45 bg-cs2-ct/12 text-cs2-ct hover:bg-cs2-ct/20"
+      : "border border-border-subtle bg-bg-elevated text-text-primary hover:border-border-strong";
+
+  const renderCtaContent = () =>
+    isFinished ? (
+      <>
+        <RotateCcw className="h-3 w-3 shrink-0" aria-hidden="true" />
+        <span>Xem lại</span>
+      </>
+    ) : (
+      <>
+        <Play className="h-3 w-3 shrink-0 fill-current" aria-hidden="true" />
+        <span>{isLive ? "Xem ngay" : "Phòng xem"}</span>
+      </>
+    );
 
   return (
     <article
-      className={`cs2-card-shadow overflow-hidden rounded-xl border border-border-subtle bg-bg-surface transition-colors hover:border-border-strong ${leftRailClass}`}
+      className={`group rounded-lg border border-border-subtle bg-bg-surface px-3 py-2.5 transition-colors hover:border-border-strong hover:bg-bg-elevated/40 md:grid md:min-h-[66px] md:grid-cols-[124px_minmax(0,1fr)_248px] md:items-center md:gap-3 md:px-3.5 md:py-2 lg:grid-cols-[136px_minmax(0,1fr)_284px] ${leftRailClass}`}
     >
-      {/* Top Meta Strip: Tournament + Round + BOx | Live / BLV VN */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle/80 bg-bg-elevated/35 px-3.5 py-2 sm:px-4">
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">
+      {/* Mobile Compact Meta Bar (< md) */}
+      <div className="mb-2 flex items-center justify-between gap-2 md:hidden">
+        <div className="flex min-w-0 items-center gap-1.5 text-[11px]">
           {isLive ? (
-            <span className="inline-flex shrink-0 items-center gap-1.5 rounded bg-status-live/15 px-2 py-0.5 font-mono text-[11px] font-bold text-status-live">
-              <span className="animate-live-beacon h-2 w-2 rounded-full bg-status-live" />
+            <span className="inline-flex shrink-0 items-center gap-1 rounded bg-status-live/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-status-live">
+              <span className="animate-live-beacon h-1.5 w-1.5 rounded-full bg-status-live" />
               LIVE
+            </span>
+          ) : (
+            <span className="shrink-0 font-mono font-bold text-text-primary tabular-nums">
+              {vnTimeLabel}
+            </span>
+          )}
+
+          {countdown ? (
+            <span className="shrink-0 font-mono text-[10px] font-semibold text-cs2-t tabular-nums">
+              {countdown}
             </span>
           ) : null}
 
-          <span className="max-w-[200px] truncate text-xs font-bold text-text-primary sm:max-w-none">
+          <span className="text-text-muted" aria-hidden="true">
+            ·
+          </span>
+
+          <span className="truncate font-medium text-text-secondary">
             {tournamentLabel}
           </span>
 
-          {stageContext ? (
-            <>
-              <span className="text-text-muted" aria-hidden="true">
-                ·
-              </span>
-              <span
-                className={`rounded border px-1.5 py-0.5 text-[11px] font-semibold ${getStakesStyle(stageContext)}`}
-              >
-                {stageContext}
-              </span>
-            </>
-          ) : null}
-
-          {match.swiss_record && match.round_label ? (
-            <span className="hidden rounded border border-border-subtle bg-bg-primary px-1.5 py-0.5 font-mono text-[10px] font-semibold text-text-secondary tabular-nums sm:inline">
-              {match.swiss_record}
-            </span>
-          ) : null}
-
-          <span className="rounded border border-border-subtle bg-bg-primary px-1.5 py-0.5 font-mono text-[11px] font-bold text-text-secondary">
+          <span className="shrink-0 rounded border border-border-subtle bg-bg-primary px-1 py-0.5 font-mono text-[10px] font-bold text-text-secondary">
             BO{match.best_of}
           </span>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
-          {isFinished ? (
-            <span className="font-mono text-[11px] text-text-muted tabular-nums">
+        <Link
+          href={`/matches/${match.id}`}
+          className={`inline-flex h-7 shrink-0 items-center justify-center gap-1 rounded-md px-2 text-[11px] font-bold transition-colors ${ctaClassName}`}
+        >
+          {renderCtaContent()}
+        </Link>
+      </div>
+
+      {/* Desktop Column 1: Time / LIVE / Countdown */}
+      <div className="hidden min-w-0 flex-col items-start justify-center gap-0.5 md:flex">
+        {isLive ? (
+          <>
+            <div className="flex items-center gap-1.5">
+              <span className="inline-flex items-center gap-1.5 rounded bg-status-live/15 px-1.5 py-0.5 font-mono text-[11px] font-bold text-status-live">
+                <span className="animate-live-beacon h-1.5 w-1.5 rounded-full bg-status-live" />
+                LIVE
+              </span>
+              {vnLiveStreams.length > 0 ? (
+                <span
+                  className="inline-flex items-center gap-0.5 rounded bg-cs2-ct/15 px-1.5 py-0.5 text-[10px] font-bold text-cs2-ct"
+                  title="Có bình luận viên Tiếng Việt"
+                >
+                  <Tv className="h-2.5 w-2.5" aria-hidden="true" />
+                  VN
+                </span>
+              ) : null}
+            </div>
+            <span className="max-w-full truncate font-mono text-[11px] text-text-muted tabular-nums">
+              {!hideResult && liveMap
+                ? `${formatMapName(liveMap.map_name)} ${liveMap.team_a_rounds}-${liveMap.team_b_rounds}`
+                : totalLiveViewers > 0
+                  ? `${formatViewerCount(totalLiveViewers)} xem`
+                  : vnTimeLabel}
+            </span>
+          </>
+        ) : isScheduled ? (
+          <>
+            <span className="max-w-full truncate font-mono text-xs font-bold text-text-primary tabular-nums">
               {vnTimeLabel}
             </span>
-          ) : null}
-          {vnLiveStreams.length > 0 ? (
-            <span className="inline-flex items-center gap-1 rounded bg-cs2-ct/15 px-2 py-0.5 text-[11px] font-semibold text-cs2-ct">
-              <Tv className="h-3 w-3" aria-hidden="true" />
-              <span>BLV VN</span>
-            </span>
-          ) : null}
-          {totalLiveViewers > 0 ? (
-            <span className="hidden font-mono text-[11px] text-text-muted tabular-nums sm:inline">
-              {formatViewerCount(totalLiveViewers)} xem
-            </span>
-          ) : null}
-        </div>
-      </div>
-
-      {/* Main 1-Second Scannable Scoreboard Core */}
-      <div className="px-3.5 py-3.5 sm:px-5 sm:py-4">
-        <div className="grid grid-cols-[1fr_minmax(96px,auto)_1fr] items-center gap-2.5 sm:gap-5">
-          {/* Team A */}
-          {match.team_a ? (
-            <Link
-              href={`/teams/${match.team_a.id}`}
-              onClick={(e) => e.stopPropagation()}
-              className="group/team flex min-w-0 items-center justify-end gap-2.5 rounded-lg py-0.5 text-right transition-colors sm:gap-3.5"
-            >
-              <div className="min-w-0">
-                <p
-                  className={`truncate text-sm font-extrabold transition-colors group-hover/team:text-cs2-t sm:text-base ${
-                    teamBWon ? "text-text-muted" : "text-text-primary"
-                  }`}
-                >
-                  <span className="sm:hidden">{match.team_a.acronym}</span>
-                  <span className="hidden sm:inline">{match.team_a.name}</span>
-                </p>
-                <p className="hidden font-mono text-[11px] font-medium text-text-muted sm:block">
-                  {match.team_a.acronym}
-                </p>
-              </div>
-              <TeamLogo team={match.team_a} size="md" />
-            </Link>
-          ) : (
-            <div className="flex min-w-0 items-center justify-end gap-2.5 text-right sm:gap-3.5">
-              <div className="min-w-0">
-                <p className="truncate text-sm font-extrabold text-text-muted sm:text-base">
-                  <span className="sm:hidden">TBD</span>
-                  <span className="hidden sm:inline">Chưa xác định</span>
-                </p>
-                <p className="hidden font-mono text-[11px] font-medium text-text-muted sm:block">
-                  TBD
-                </p>
-              </div>
-              <TeamLogo team={null} size="md" />
-            </div>
-          )}
-
-          {/* Center Score / Kickoff Column */}
-          <div className="flex flex-col items-center justify-center text-center">
-            {hasScore ? (
-              hideResult ? (
-                <div className="flex flex-col items-center gap-1">
-                  <div
-                    className="flex items-center gap-2 rounded-lg border border-border-subtle bg-bg-primary px-3 py-1.5 font-mono text-base font-bold text-text-muted select-none sm:text-lg"
-                    aria-label="Tỷ số đang được ẩn bởi Chống Spoiler"
-                  >
-                    <span className="blur-[5px]">0</span>
-                    <span>:</span>
-                    <span className="blur-[5px]">0</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => toggleLocalReveal(match.id)}
-                    className="inline-flex min-h-[28px] cursor-pointer items-center gap-1 rounded px-2 text-[11px] font-semibold text-cs2-t transition-colors hover:bg-cs2-t/15"
-                  >
-                    <Eye className="h-3 w-3" aria-hidden="true" />
-                    <span>Hiện tỷ số</span>
-                  </button>
-                </div>
-              ) : (
-                <div className="flex flex-col items-center gap-1">
-                  <div
-                    className={`flex items-center gap-2 rounded-lg border px-3.5 py-1 font-mono text-lg font-extrabold tabular-nums sm:px-4 sm:text-xl ${
-                      isLive
-                        ? "border-status-live/45 bg-status-live/10"
-                        : "border-border-subtle bg-bg-primary"
-                    }`}
-                  >
-                    <span
-                      className={
-                        teamAWon
-                          ? "text-status-qualified"
-                          : isLive
-                            ? "text-text-primary"
-                            : "text-text-secondary"
-                      }
-                    >
-                      {match.team_a_score}
-                    </span>
-                    <span className="text-text-muted">-</span>
-                    <span
-                      className={
-                        teamBWon
-                          ? "text-status-qualified"
-                          : isLive
-                            ? "text-text-primary"
-                            : "text-text-secondary"
-                      }
-                    >
-                      {match.team_b_score}
-                    </span>
-                  </div>
-                  {revealedLocally ? (
-                    <button
-                      type="button"
-                      onClick={() => toggleLocalReveal(match.id)}
-                      className="inline-flex min-h-[24px] cursor-pointer items-center gap-1 rounded px-1.5 text-[11px] text-text-muted hover:text-text-primary"
-                    >
-                      <EyeOff className="h-3 w-3" aria-hidden="true" />
-                      <span>Ẩn lại</span>
-                    </button>
-                  ) : null}
-                </div>
-              )
-            ) : (
-              <div className="flex flex-col items-center gap-1">
-                <div className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-bg-primary px-2.5 py-1 font-mono text-xs font-bold text-text-primary tabular-nums sm:px-3 sm:text-sm">
-                  <Clock
-                    className="h-3.5 w-3.5 shrink-0 text-cs2-t"
-                    aria-hidden="true"
-                  />
-                  <span>{vnTimeLabel}</span>
-                </div>
-                {countdown ? (
-                  <span className="rounded bg-cs2-t/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-cs2-t tabular-nums">
-                    {countdown}
-                  </span>
-                ) : (
-                  <span className="font-mono text-[10px] font-semibold tracking-wider text-text-muted">
-                    GMT+7
-                  </span>
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* Team B */}
-          {match.team_b ? (
-            <Link
-              href={`/teams/${match.team_b.id}`}
-              onClick={(e) => e.stopPropagation()}
-              className="group/team flex min-w-0 items-center justify-start gap-2.5 rounded-lg py-0.5 text-left transition-colors sm:gap-3.5"
-            >
-              <TeamLogo team={match.team_b} size="md" />
-              <div className="min-w-0">
-                <p
-                  className={`truncate text-sm font-extrabold transition-colors group-hover/team:text-cs2-t sm:text-base ${
-                    teamAWon ? "text-text-muted" : "text-text-primary"
-                  }`}
-                >
-                  <span className="sm:hidden">{match.team_b.acronym}</span>
-                  <span className="hidden sm:inline">{match.team_b.name}</span>
-                </p>
-                <p className="hidden font-mono text-[11px] font-medium text-text-muted sm:block">
-                  {match.team_b.acronym}
-                </p>
-              </div>
-            </Link>
-          ) : (
-            <div className="flex min-w-0 items-center justify-start gap-2.5 text-left sm:gap-3.5">
-              <TeamLogo team={null} size="md" />
-              <div className="min-w-0">
-                <p className="truncate text-sm font-extrabold text-text-muted sm:text-base">
-                  <span className="sm:hidden">TBD</span>
-                  <span className="hidden sm:inline">Chưa xác định</span>
-                </p>
-                <p className="hidden font-mono text-[11px] font-medium text-text-muted sm:block">
-                  TBD
-                </p>
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Slim Bottom Strip: Map Chips + Watch CTA */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle/80 bg-bg-primary/45 px-3.5 py-2 sm:px-4">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {match.map_scores.length > 0 ? (
-            hideResult ? (
-              <span className="inline-flex items-center gap-1.5 rounded border border-border-subtle bg-bg-surface px-2 py-0.5 text-xs text-text-muted select-none">
-                <EyeOff className="h-3 w-3 text-cs2-t" aria-hidden="true" />
-                <span>Đã ẩn {match.map_scores.length} map</span>
+            {countdown ? (
+              <span className="max-w-full truncate font-mono text-[11px] font-semibold text-cs2-t tabular-nums">
+                {countdown}
               </span>
             ) : (
-              match.map_scores.map((m) => (
+              <span className="font-mono text-[10px] text-text-muted">
+                GMT+7
+              </span>
+            )}
+          </>
+        ) : (
+          <>
+            <span className="max-w-full truncate font-mono text-xs font-medium text-text-secondary tabular-nums">
+              {vnTimeLabel}
+            </span>
+            <span className="text-[11px] text-text-muted">Đã kết thúc</span>
+          </>
+        )}
+      </div>
+
+      {/* Column 2 (Center, strictly aligned across rows): Team A [Logo] — Score/vs — [Logo] Team B */}
+      <div className="grid grid-cols-[minmax(0,1fr)_76px_minmax(0,1fr)] items-center gap-2 sm:grid-cols-[minmax(0,1fr)_88px_minmax(0,1fr)] sm:gap-3">
+        {/* Team A */}
+        {match.team_a ? (
+          <Link
+            href={`/teams/${match.team_a.id}`}
+            onClick={(e) => e.stopPropagation()}
+            className="group/team flex min-w-0 items-center justify-end gap-2 text-right transition-colors sm:gap-2.5"
+          >
+            <span
+              className={`truncate text-[13px] font-bold transition-colors group-hover/team:text-cs2-t sm:text-sm ${
+                teamBWon ? "text-text-muted" : "text-text-primary"
+              }`}
+            >
+              <span className="sm:hidden">{match.team_a.acronym}</span>
+              <span className="hidden sm:inline">{match.team_a.name}</span>
+            </span>
+            <TeamLogo team={match.team_a} size="sm" />
+          </Link>
+        ) : (
+          <div className="flex min-w-0 items-center justify-end gap-2 text-right sm:gap-2.5">
+            <span className="truncate text-[13px] font-semibold text-text-muted sm:text-sm">
+              <span className="sm:hidden">TBD</span>
+              <span className="hidden sm:inline">Chưa xác định</span>
+            </span>
+            <TeamLogo team={null} size="sm" />
+          </div>
+        )}
+
+        {/* Center Score / vs */}
+        <div className="flex items-center justify-center">
+          {hasScore ? (
+            hideResult ? (
+              <button
+                type="button"
+                onClick={() => toggleLocalReveal(match.id)}
+                title="Chống Spoiler đang bật — bấm để hiện tỷ số"
+                aria-label="Hiện tỷ số đang ẩn bởi Chống Spoiler"
+                className="inline-flex h-7 cursor-pointer items-center justify-center gap-1 rounded-md border border-border-subtle bg-bg-primary px-2 font-mono text-[11px] font-semibold text-cs2-t transition-colors hover:border-cs2-t/60 hover:bg-cs2-t/10"
+              >
+                <Eye className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <span>Tỷ số</span>
+              </button>
+            ) : revealedLocally ? (
+              <button
+                type="button"
+                onClick={() => toggleLocalReveal(match.id)}
+                title="Bấm để ẩn lại tỷ số"
+                aria-label={`Tỷ số ${match.team_a_score} - ${match.team_b_score}, bấm để ẩn lại`}
+                className={`inline-flex h-8 min-w-[68px] cursor-pointer items-center justify-center gap-1.5 rounded-md border px-2 font-mono text-sm font-extrabold tabular-nums transition-colors ${
+                  isLive
+                    ? "border-status-live/45 bg-status-live/10"
+                    : "border-border-subtle bg-bg-primary hover:border-border-strong"
+                }`}
+              >
                 <span
-                  key={m.map_number}
-                  className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 font-mono text-[11px] tabular-nums ${
-                    m.status === "live"
-                      ? "border-status-live/45 bg-status-live/10 text-text-primary"
-                      : "border-border-subtle bg-bg-surface text-text-secondary"
-                  }`}
+                  className={
+                    teamAWon
+                      ? "text-status-qualified"
+                      : isLive
+                        ? "text-text-primary"
+                        : "text-text-secondary"
+                  }
                 >
-                  <span className="font-sans text-text-muted">
-                    {formatMapName(m.map_name)}
-                  </span>
-                  {m.status === "scheduled" ? (
-                    <span className="text-text-muted">—</span>
-                  ) : (
-                    <span className="font-bold text-text-primary">
-                      {m.team_a_rounds}-{m.team_b_rounds}
-                    </span>
-                  )}
+                  {match.team_a_score}
                 </span>
-              ))
+                <span className="text-text-muted">-</span>
+                <span
+                  className={
+                    teamBWon
+                      ? "text-status-qualified"
+                      : isLive
+                        ? "text-text-primary"
+                        : "text-text-secondary"
+                  }
+                >
+                  {match.team_b_score}
+                </span>
+                <EyeOff
+                  className="ml-0.5 h-3 w-3 text-text-muted"
+                  aria-hidden="true"
+                />
+              </button>
+            ) : (
+              <div
+                className={`inline-flex h-8 min-w-[64px] items-center justify-center gap-1.5 rounded-md border px-2.5 font-mono text-sm font-extrabold tabular-nums sm:text-[15px] ${
+                  isLive
+                    ? "border-status-live/45 bg-status-live/10"
+                    : "border-border-subtle bg-bg-primary"
+                }`}
+              >
+                <span
+                  className={
+                    teamAWon
+                      ? "text-status-qualified"
+                      : isLive
+                        ? "text-text-primary"
+                        : "text-text-secondary"
+                  }
+                >
+                  {match.team_a_score}
+                </span>
+                <span className="text-text-muted">-</span>
+                <span
+                  className={
+                    teamBWon
+                      ? "text-status-qualified"
+                      : isLive
+                        ? "text-text-primary"
+                        : "text-text-secondary"
+                  }
+                >
+                  {match.team_b_score}
+                </span>
+              </div>
             )
           ) : (
-            <span className="text-xs text-text-muted">
-              {isScheduled
-                ? "Veto map công bố trước giờ đấu"
-                : "Chi tiết map đang cập nhật"}
+            <span className="inline-flex h-7 min-w-[44px] items-center justify-center rounded-md bg-bg-elevated/70 px-2 font-mono text-[11px] font-bold tracking-wider text-text-muted uppercase">
+              vs
             </span>
           )}
+        </div>
+
+        {/* Team B */}
+        {match.team_b ? (
+          <Link
+            href={`/teams/${match.team_b.id}`}
+            onClick={(e) => e.stopPropagation()}
+            className="group/team flex min-w-0 items-center justify-start gap-2 text-left transition-colors sm:gap-2.5"
+          >
+            <TeamLogo team={match.team_b} size="sm" />
+            <span
+              className={`truncate text-[13px] font-bold transition-colors group-hover/team:text-cs2-t sm:text-sm ${
+                teamAWon ? "text-text-muted" : "text-text-primary"
+              }`}
+            >
+              <span className="sm:hidden">{match.team_b.acronym}</span>
+              <span className="hidden sm:inline">{match.team_b.name}</span>
+            </span>
+          </Link>
+        ) : (
+          <div className="flex min-w-0 items-center justify-start gap-2 text-left sm:gap-2.5">
+            <TeamLogo team={null} size="sm" />
+            <span className="truncate text-[13px] font-semibold text-text-muted sm:text-sm">
+              <span className="sm:hidden">TBD</span>
+              <span className="hidden sm:inline">Chưa xác định</span>
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* Desktop Column 3: Tournament Badge + BOx + Compact CTA */}
+      <div className="hidden min-w-0 items-center justify-end gap-2.5 md:flex">
+        <div className="flex min-w-0 flex-1 flex-col items-end gap-1 text-right">
+          <span
+            className="max-w-full truncate text-xs font-semibold text-text-secondary"
+            title={tournamentLabel}
+          >
+            {tournamentLabel}
+          </span>
+          <div className="flex items-center justify-end gap-1.5">
+            {!isLive && vnLiveStreams.length > 0 ? (
+              <span className="inline-flex items-center gap-0.5 rounded bg-cs2-ct/15 px-1.5 py-0.5 text-[10px] font-bold text-cs2-ct">
+                <Tv className="h-2.5 w-2.5" aria-hidden="true" />
+                BLV VN
+              </span>
+            ) : null}
+            <span className="rounded border border-border-subtle bg-bg-primary px-1.5 py-0.5 font-mono text-[10px] font-bold text-text-secondary">
+              BO{match.best_of}
+            </span>
+          </div>
         </div>
 
         <Link
           href={`/matches/${match.id}`}
-          className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg px-3.5 text-xs font-bold transition-colors sm:text-sm ${
-            isLive
-              ? "bg-cs2-t text-cs2-t-fg hover:opacity-90"
-              : isScheduled
-                ? "border border-cs2-ct/45 bg-cs2-ct/12 text-cs2-ct hover:bg-cs2-ct/20"
-                : "border border-border-subtle bg-bg-elevated text-text-primary hover:border-border-strong"
-          }`}
+          className={`inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-bold transition-colors ${ctaClassName}`}
         >
-          {isFinished ? (
-            <>
-              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Xem lại</span>
-            </>
-          ) : (
-            <>
-              <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-              <span>{isLive ? "Xem ngay" : "Phòng xem"}</span>
-            </>
-          )}
+          {renderCtaContent()}
         </Link>
       </div>
     </article>

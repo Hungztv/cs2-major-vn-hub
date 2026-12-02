@@ -29,7 +29,7 @@ const IMAGE_SIZES: Record<NonNullable<TeamLogoProps["size"]>, string> = {
 
 const PADDING_CLASSES: Record<NonNullable<TeamLogoProps["size"]>, string> = {
   sm: "p-1",
-  md: "p-1",
+  md: "p-1.5",
   lg: "p-1.5",
   xl: "p-2.5",
 };
@@ -70,7 +70,7 @@ export function TeamLogo({ team, logoUrl, size = "md" }: TeamLogoProps) {
   if (showImage && validLogoUrl) {
     return (
       <div
-        className={`relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border-subtle/70 bg-bg-elevated/60 select-none ${SIZE_CLASSES[size]}`}
+        className={`relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-200/90 bg-slate-100 ring-1 ring-black/5 ring-inset select-none dark:border-white/15 dark:bg-white/10 dark:shadow-[0_0_10px_rgba(255,255,255,0.06)] dark:ring-white/15 ${SIZE_CLASSES[size]}`}
         title={label}
       >
         <Image
@@ -79,7 +79,7 @@ export function TeamLogo({ team, logoUrl, size = "md" }: TeamLogoProps) {
           fill
           sizes={IMAGE_SIZES[size]}
           unoptimized={!isConfiguredImageHost(validLogoUrl)}
-          className={`object-contain ${PADDING_CLASSES[size]}`}
+          className={`object-contain dark:drop-shadow-[0_0_1.5px_rgba(255,255,255,0.22)] ${PADDING_CLASSES[size]}`}
           onError={() => setFailedUrl(validLogoUrl)}
         />
       </div>
