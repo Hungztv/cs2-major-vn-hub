@@ -1,5 +1,9 @@
 import { cache } from "react";
 import {
+  enrichPlayersWithBo3Photos,
+  fetchBo3PlayerProfile,
+} from "@/lib/adapters/bo3";
+import {
   fetchPandaScorePlayerDetail,
   fetchPandaScoreTeamRoster,
   type NormalizedPlayerDetail,
@@ -1036,11 +1040,11 @@ const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function getTeamRosterCacheKey(identifier: string): string {
-  return `cs2:team:roster:v1:${identifier}`;
+  return `cs2:team:roster:v2:${identifier}`;
 }
 
 function getPlayerDetailCacheKey(playerId: string): string {
-  return `cs2:player:detail:v1:${playerId}`;
+  return `cs2:player:detail:v2:${playerId}`;
 }
 
 const MOCK_ROSTERS_BY_ACRONYM: Readonly<
@@ -1283,25 +1287,25 @@ export const getTeamWithRoster = cache(
 
     const stats = computeTeamStats(team.id, teamMatches);
 
-    // 5. Fetch roster with 24-hour Redis cache
+    // 5. Fetch roster with 24-hour Redis cache (PandaScore + BO3.gg headshot enrichment)
     let players: NormalizedTeamPlayer[] = [];
     let rosterSource: TeamWithRoster["roster_source"] = "unavailable";
     let enrichedTeam: Team = team;
 
     const externalId = team.pandascore_id ? String(team.pandascore_id) : null;
-    if (externalId) {
-      const cacheKey = getTeamRosterCacheKey(externalId);
-      const cachedRoster = await cacheGet<CachedTeamRosterPayload>(cacheKey);
+    const cacheKey = getTeamRosterCacheKey(externalId ?? team.slug ?? team.id);
+    const cachedRoster = await cacheGet<CachedTeamRosterPayload>(cacheKey);
 
-      if (cachedRoster) {
-        players = cachedRoster.players;
-        rosterSource = "cache";
-        enrichedTeam = {
-          ...team,
-          logo_url: team.logo_url ?? cachedRoster.logo_url,
-          country_code: team.country_code ?? cachedRoster.country_code,
-        };
-      } else {
+    if (cachedRoster && cachedRoster.players.length > 0) {
+      players = cachedRoster.players;
+      rosterSource = "cache";
+      enrichedTeam = {
+        ...team,
+        logo_url: team.logo_url ?? cachedRoster.logo_url,
+        country_code: team.country_code ?? cachedRoster.country_code,
+      };
+    } else {
+      if (externalId) {
         try {
           const fetched = await fetchPandaScoreTeamRoster(externalId);
           if (fetched) {
@@ -1312,15 +1316,6 @@ export const getTeamWithRoster = cache(
               logo_url: team.logo_url ?? fetched.logo_url,
               country_code: team.country_code ?? fetched.country_code,
             };
-            await cacheSet<CachedTeamRosterPayload>(
-              cacheKey,
-              {
-                players: fetched.players,
-                logo_url: fetched.logo_url,
-                country_code: fetched.country_code,
-              },
-              TEAM_ROSTER_TTL_SECONDS,
-            );
           }
         } catch (err) {
           console.warn(
@@ -1329,14 +1324,38 @@ export const getTeamWithRoster = cache(
           );
         }
       }
-    }
 
-    // 6. Graceful mock roster fallback if PandaScore unavailable or mock data
-    if (players.length === 0) {
-      const mockRoster = getMockRosterForTeam(enrichedTeam);
-      if (mockRoster.length > 0) {
-        players = mockRoster;
-        rosterSource = "mock";
+      // Enrich missing player photos (or empty roster) from public BO3.gg API
+      const withBo3Photos = await enrichPlayersWithBo3Photos(
+        enrichedTeam,
+        players,
+      );
+      if (withBo3Photos.length > 0) {
+        players = withBo3Photos;
+        if (rosterSource === "unavailable") {
+          rosterSource = "pandascore";
+        }
+      }
+
+      // Graceful mock roster fallback if neither PandaScore nor BO3.gg returned players
+      if (players.length === 0) {
+        const mockRoster = getMockRosterForTeam(enrichedTeam);
+        if (mockRoster.length > 0) {
+          players = await enrichPlayersWithBo3Photos(enrichedTeam, mockRoster);
+          rosterSource = "mock";
+        }
+      }
+
+      if (players.length > 0) {
+        await cacheSet<CachedTeamRosterPayload>(
+          cacheKey,
+          {
+            players,
+            logo_url: enrichedTeam.logo_url,
+            country_code: enrichedTeam.country_code,
+          },
+          TEAM_ROSTER_TTL_SECONDS,
+        );
       }
     }
 
@@ -1352,7 +1371,7 @@ export const getTeamWithRoster = cache(
 
 /**
  * Fetches detailed information for a single player (cached 24h in Redis)
- * with graceful fallback for mock player IDs.
+ * with BO3.gg headshot enrichment and graceful fallback for mock/BO3 player IDs.
  */
 export const getPlayerDetail = cache(
   async (playerId: string): Promise<NormalizedPlayerDetail | null> => {
@@ -1360,7 +1379,15 @@ export const getPlayerDetail = cache(
     if (!cleanId) return null;
 
     if (cleanId.startsWith("mock-")) {
-      return findMockPlayerById(cleanId);
+      const mockPlayer = findMockPlayerById(cleanId);
+      if (!mockPlayer) return null;
+      if (!mockPlayer.image_url) {
+        const bo3 = await fetchBo3PlayerProfile(mockPlayer.name);
+        if (bo3?.image_url) {
+          return { ...mockPlayer, image_url: bo3.image_url };
+        }
+      }
+      return mockPlayer;
     }
 
     const cacheKey = getPlayerDetailCacheKey(cleanId);
@@ -1369,11 +1396,48 @@ export const getPlayerDetail = cache(
       return cached;
     }
 
+    if (cleanId.startsWith("bo3-")) {
+      const slug = cleanId.slice(4);
+      const bo3 = await fetchBo3PlayerProfile(slug);
+      if (!bo3) return null;
+      const detail: NormalizedPlayerDetail = {
+        id: cleanId,
+        pandascore_id: null,
+        slug: bo3.slug,
+        name: bo3.nickname,
+        first_name: bo3.first_name,
+        last_name: bo3.last_name,
+        nationality: null,
+        age: null,
+        birthday: bo3.birthday,
+        role: bo3.role,
+        image_url: bo3.image_url,
+        active: bo3.active,
+        current_team: null,
+      };
+      await cacheSet(cacheKey, detail, TEAM_ROSTER_TTL_SECONDS);
+      return detail;
+    }
+
     try {
       const detail = await fetchPandaScorePlayerDetail(cleanId);
       if (detail) {
-        await cacheSet(cacheKey, detail, TEAM_ROSTER_TTL_SECONDS);
-        return detail;
+        let enriched = detail;
+        if (!detail.image_url) {
+          const bo3 = await fetchBo3PlayerProfile(detail.name);
+          if (bo3) {
+            enriched = {
+              ...detail,
+              image_url: detail.image_url ?? bo3.image_url,
+              first_name: detail.first_name ?? bo3.first_name,
+              last_name: detail.last_name ?? bo3.last_name,
+              birthday: detail.birthday ?? bo3.birthday,
+              role: detail.role ?? bo3.role,
+            };
+          }
+        }
+        await cacheSet(cacheKey, enriched, TEAM_ROSTER_TTL_SECONDS);
+        return enriched;
       }
     } catch (err) {
       console.warn(

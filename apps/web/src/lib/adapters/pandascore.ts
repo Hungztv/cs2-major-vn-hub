@@ -917,24 +917,38 @@ async function fetchPandaScoreObject<T>(
   return sanitized as T;
 }
 
+function normalizePandaScoreExternalId(rawId: string): string {
+  return rawId.trim().replace(/^ps[_-]/i, "");
+}
+
 /**
- * Fetches a CS2 team and its active player roster from PandaScore (`GET /csgo/teams/{id}`).
+ * Fetches a CS2 team and its active player roster from PandaScore (`GET /teams/{id}`
+ * with fallback to `GET /csgo/teams?filter[id]={id}`).
  * All responses pass through `stripBettingFields`.
  */
 export async function fetchPandaScoreTeamRoster(
   teamExternalId: string,
   token?: string,
 ): Promise<NormalizedTeamRoster | null> {
-  const cleanId = teamExternalId.trim();
+  const cleanId = normalizePandaScoreExternalId(teamExternalId);
   if (!cleanId) return null;
 
   const resolvedToken = token?.trim() || getPandaScoreApiToken();
   if (!resolvedToken) return null;
 
-  const rawTeam = await fetchPandaScoreObject<PandaScoreTeamDetailRaw>(
-    `/csgo/teams/${encodeURIComponent(cleanId)}`,
+  let rawTeam = await fetchPandaScoreObject<PandaScoreTeamDetailRaw>(
+    `/teams/${encodeURIComponent(cleanId)}`,
     resolvedToken,
   );
+
+  if (!rawTeam) {
+    const list = await fetchPandaScoreArray<PandaScoreTeamDetailRaw>(
+      `/csgo/teams?filter[id]=${encodeURIComponent(cleanId)}&per_page=1`,
+      resolvedToken,
+    );
+    rawTeam = list[0] ?? null;
+  }
+
   if (!rawTeam || typeof rawTeam.id !== "number") {
     return null;
   }
@@ -956,23 +970,33 @@ export async function fetchPandaScoreTeamRoster(
 }
 
 /**
- * Fetches detailed information for a single CS2 player from PandaScore (`GET /csgo/players/{id}`).
+ * Fetches detailed information for a single CS2 player from PandaScore (`GET /players/{id}`
+ * with fallback to `GET /csgo/players?filter[id]={id}`).
  * All responses pass through `stripBettingFields`.
  */
 export async function fetchPandaScorePlayerDetail(
   playerExternalId: string,
   token?: string,
 ): Promise<NormalizedPlayerDetail | null> {
-  const cleanId = playerExternalId.trim();
+  const cleanId = normalizePandaScoreExternalId(playerExternalId);
   if (!cleanId) return null;
 
   const resolvedToken = token?.trim() || getPandaScoreApiToken();
   if (!resolvedToken) return null;
 
-  const rawPlayer = await fetchPandaScoreObject<PandaScorePlayerRaw>(
-    `/csgo/players/${encodeURIComponent(cleanId)}`,
+  let rawPlayer = await fetchPandaScoreObject<PandaScorePlayerRaw>(
+    `/players/${encodeURIComponent(cleanId)}`,
     resolvedToken,
   );
+
+  if (!rawPlayer) {
+    const list = await fetchPandaScoreArray<PandaScorePlayerRaw>(
+      `/csgo/players?filter[id]=${encodeURIComponent(cleanId)}&per_page=1`,
+      resolvedToken,
+    );
+    rawPlayer = list[0] ?? null;
+  }
+
   if (!rawPlayer || typeof rawPlayer.id !== "number") {
     return null;
   }

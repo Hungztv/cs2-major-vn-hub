@@ -1,6 +1,7 @@
 import { stripBettingFields } from "@/lib/sanitizer";
 import type {
   NormalizedMatchRecord,
+  NormalizedTeamPlayer,
   NormalizedTeamUpsert,
 } from "@/lib/adapters/pandascore";
 import type { MapScore } from "@/types/database";
@@ -712,4 +713,361 @@ export function enrichPandaScoreMatchesWithBo3(
   });
 
   return { matches: enrichedMatches, enrichedCount };
+}
+
+export interface Bo3PlayerProfile {
+  bo3_id: number | null;
+  slug: string;
+  nickname: string;
+  first_name: string | null;
+  last_name: string | null;
+  birthday: string | null;
+  role: string | null;
+  image_url: string | null;
+  is_coach: boolean;
+  active: boolean;
+}
+
+async function fetchBo3JsonObject(path: string): Promise<UnknownRecord | null> {
+  const controller = new AbortController();
+  const timeoutHandle = setTimeout(() => controller.abort(), BO3_TIMEOUT_MS);
+
+  try {
+    const response = await fetch(`${BO3_API_BASE}${path}`, {
+      headers: {
+        "User-Agent": BO3_USER_AGENT,
+        Accept: "application/json, text/plain, */*",
+        "Accept-Language": "en-US,en;q=0.9",
+        Origin: "https://bo3.gg",
+        Referer: "https://bo3.gg/",
+      },
+      cache: "no-store",
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      return null;
+    }
+
+    const contentType = response.headers.get("content-type") ?? "";
+    if (!contentType.toLowerCase().includes("json")) {
+      return null;
+    }
+
+    const rawJson: unknown = await response.json();
+    // HARD RULE: strip 100% of odds/betting/bookmaker/ggbet fields BEFORE any processing
+    const sanitized = stripBettingFields(rawJson);
+    return asRecord(sanitized);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeoutHandle);
+  }
+}
+
+function slugifyToken(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+function normalizePlayerLookupKey(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+function deriveAgeFromBirthday(birthday: string | null): number | null {
+  if (!birthday) return null;
+  const parsed = new Date(birthday);
+  if (Number.isNaN(parsed.getTime())) return null;
+  const now = new Date();
+  let years = now.getUTCFullYear() - parsed.getUTCFullYear();
+  const monthDiff = now.getUTCMonth() - parsed.getUTCMonth();
+  if (
+    monthDiff < 0 ||
+    (monthDiff === 0 && now.getUTCDate() < parsed.getUTCDate())
+  ) {
+    years -= 1;
+  }
+  return years >= 13 && years <= 70 ? years : null;
+}
+
+function parseBo3PlayerRecord(rec: UnknownRecord): Bo3PlayerProfile | null {
+  const nickname = asString(rec.nickname) ?? asString(rec.name);
+  const slug = asString(rec.slug) ?? (nickname ? slugifyToken(nickname) : null);
+  if (!nickname || !slug) return null;
+
+  const disciplineId = asNumber(rec.discipline_id);
+  if (disciplineId !== null && disciplineId !== 1) return null;
+
+  const imageVersions = asRecord(rec.image_versions);
+  const imageUrl =
+    asString(rec.image_url) ??
+    asString(imageVersions?.webp) ??
+    asString(imageVersions?.original) ??
+    null;
+
+  const statusNum = asNumber(rec.status);
+  const isCoach = Boolean(rec.is_coach) || rec.role === "coach";
+
+  return {
+    bo3_id: asNumber(rec.id),
+    slug,
+    nickname,
+    first_name: asString(rec.first_name),
+    last_name: asString(rec.last_name),
+    birthday: asString(rec.birthday),
+    role: asString(rec.role),
+    image_url: imageUrl,
+    is_coach: isCoach,
+    active: statusNum === null ? true : statusNum === 1,
+  };
+}
+
+function buildBo3TeamSlugCandidates(team: {
+  name: string;
+  slug?: string | null;
+  acronym?: string | null;
+}): string[] {
+  const candidates: string[] = [];
+  const push = (raw: string | null | undefined) => {
+    if (!raw) return;
+    const s = slugifyToken(raw);
+    if (s.length >= 2 && !candidates.includes(s)) {
+      candidates.push(s);
+    }
+  };
+
+  if (team.slug) {
+    const withoutGameSuffix = team.slug.replace(
+      /-(cs-go|csgo|cs2|counter-strike)$/i,
+      "",
+    );
+    push(withoutGameSuffix);
+    push(team.slug);
+  }
+
+  push(team.name);
+
+  const strippedName = team.name
+    .replace(/\b(team|esports|gaming|clan|club)\b/gi, " ")
+    .trim();
+  push(strippedName);
+
+  return candidates.slice(0, 4);
+}
+
+/**
+ * Fetches CS2 player profiles (including real headshots) for a team from BO3.gg public API.
+ * Gracefully returns [] on timeout, 404, or network error.
+ */
+export async function fetchBo3TeamPlayers(team: {
+  name: string;
+  slug?: string | null;
+  acronym?: string | null;
+}): Promise<Bo3PlayerProfile[]> {
+  if (!isBo3EnrichmentEnabled()) {
+    return [];
+  }
+
+  try {
+    const slugs = buildBo3TeamSlugCandidates(team);
+    for (const slug of slugs) {
+      const data = await fetchBo3JsonObject(`/teams/${encodeURIComponent(slug)}`);
+      if (!data) continue;
+
+      const disciplineId = asNumber(data.discipline_id);
+      if (disciplineId !== null && disciplineId !== 1) continue;
+
+      const parsedPlayers = asArray(data.players)
+        .map((entry) => asRecord(entry))
+        .filter((rec): rec is UnknownRecord => rec !== null)
+        .map(parseBo3PlayerRecord)
+        .filter((p): p is Bo3PlayerProfile => p !== null);
+
+      if (parsedPlayers.length > 0) {
+        return parsedPlayers;
+      }
+    }
+    return [];
+  } catch (err) {
+    console.warn("[bo3] Failed fetching BO3 team players:", err);
+    return [];
+  }
+}
+
+/**
+ * Fetches a single CS2 player profile (headshot, real name, birthday) from BO3.gg public API
+ * by nickname or slug. Gracefully returns null on any failure.
+ */
+export async function fetchBo3PlayerProfile(
+  nicknameOrSlug: string,
+): Promise<Bo3PlayerProfile | null> {
+  if (!isBo3EnrichmentEnabled()) {
+    return null;
+  }
+
+  const raw = nicknameOrSlug.trim();
+  if (!raw) return null;
+
+  try {
+    const candidates: string[] = [];
+    const addCandidate = (value: string) => {
+      const cleaned = value.trim().toLowerCase();
+      if (cleaned.length >= 2 && !candidates.includes(cleaned)) {
+        candidates.push(cleaned);
+      }
+    };
+
+    addCandidate(slugifyToken(raw));
+    addCandidate(normalizePlayerLookupKey(raw));
+
+    for (const slug of candidates) {
+      const data = await fetchBo3JsonObject(
+        `/players/${encodeURIComponent(slug)}`,
+      );
+      if (!data) continue;
+      const profile = parseBo3PlayerRecord(data);
+      if (profile) {
+        return profile;
+      }
+    }
+    return null;
+  } catch (err) {
+    console.warn("[bo3] Failed fetching BO3 player profile:", err);
+    return null;
+  }
+}
+
+function mergePlayerWithBo3(
+  player: NormalizedTeamPlayer,
+  bo3: Bo3PlayerProfile,
+): NormalizedTeamPlayer {
+  const birthday = player.birthday ?? bo3.birthday;
+  return {
+    ...player,
+    image_url: player.image_url ?? bo3.image_url,
+    first_name: player.first_name ?? bo3.first_name,
+    last_name: player.last_name ?? bo3.last_name,
+    birthday,
+    age: player.age ?? deriveAgeFromBirthday(birthday),
+    role: player.role ?? bo3.role,
+  };
+}
+
+/**
+ * Enriches a team's player roster with real headshot photos (`image_url`) from BO3.gg
+ * whenever PandaScore returns `image_url: null` (or an empty roster).
+ * Completely graceful — never throws.
+ */
+export async function enrichPlayersWithBo3Photos(
+  team: {
+    name: string;
+    slug?: string | null;
+    acronym?: string | null;
+  },
+  players: NormalizedTeamPlayer[],
+): Promise<NormalizedTeamPlayer[]> {
+  if (!isBo3EnrichmentEnabled()) {
+    return players;
+  }
+
+  const needsPhoto =
+    players.length === 0 || players.some((p) => !p.image_url);
+  if (!needsPhoto) {
+    return players;
+  }
+
+  try {
+    const bo3Roster = await fetchBo3TeamPlayers(team);
+
+    // Case 1: PandaScore had no roster at all, backfill up to 5 active CS2 players from BO3.gg
+    if (players.length === 0) {
+      const activePlayers = bo3Roster
+        .filter((p) => !p.is_coach)
+        .sort((a, b) => Number(b.active) - Number(a.active))
+        .slice(0, 5);
+
+      return activePlayers.map((p) => ({
+        id: `bo3-${p.slug}`,
+        pandascore_id: null,
+        name: p.nickname,
+        first_name: p.first_name,
+        last_name: p.last_name,
+        nationality: null,
+        age: deriveAgeFromBirthday(p.birthday),
+        birthday: p.birthday,
+        role: p.role,
+        image_url: p.image_url,
+        active: p.active,
+      }));
+    }
+
+    // Index BO3 roster by normalized nickname and full name
+    const bo3ByKey = new Map<string, Bo3PlayerProfile>();
+    for (const bp of bo3Roster) {
+      const nickKey = normalizePlayerLookupKey(bp.nickname);
+      if (nickKey && !bo3ByKey.has(nickKey)) {
+        bo3ByKey.set(nickKey, bp);
+      }
+      const slugKey = normalizePlayerLookupKey(bp.slug);
+      if (slugKey && !bo3ByKey.has(slugKey)) {
+        bo3ByKey.set(slugKey, bp);
+      }
+      if (bp.first_name && bp.last_name) {
+        const nameKey = normalizePlayerLookupKey(
+          `${bp.first_name}${bp.last_name}`,
+        );
+        if (nameKey && !bo3ByKey.has(nameKey)) {
+          bo3ByKey.set(nameKey, bp);
+        }
+      }
+    }
+
+    let enriched = players.map((player) => {
+      const nickKey = normalizePlayerLookupKey(player.name);
+      const fullNameKey =
+        player.first_name && player.last_name
+          ? normalizePlayerLookupKey(`${player.first_name}${player.last_name}`)
+          : "";
+      const matched =
+        bo3ByKey.get(nickKey) ??
+        (fullNameKey ? bo3ByKey.get(fullNameKey) : undefined);
+
+      return matched ? mergePlayerWithBo3(player, matched) : player;
+    });
+
+    // Step 2: For any players still missing image_url, try direct BO3 player lookup (capped at 5)
+    const missingIndices = enriched
+      .map((p, idx) => (!p.image_url ? idx : -1))
+      .filter((idx) => idx >= 0)
+      .slice(0, 5);
+
+    if (missingIndices.length > 0) {
+      const settled = await Promise.allSettled(
+        missingIndices.map((idx) => fetchBo3PlayerProfile(enriched[idx]!.name)),
+      );
+      enriched = [...enriched];
+      settled.forEach((res, offset) => {
+        if (res.status !== "fulfilled" || !res.value) return;
+        const targetIdx = missingIndices[offset]!;
+        const current = enriched[targetIdx]!;
+        // Guard against wrong-person collision if both have non-matching last names
+        if (
+          current.last_name &&
+          res.value.last_name &&
+          normalizePlayerLookupKey(current.last_name) !==
+            normalizePlayerLookupKey(res.value.last_name)
+        ) {
+          return;
+        }
+        enriched[targetIdx] = mergePlayerWithBo3(current, res.value);
+      });
+    }
+
+    return enriched;
+  } catch (err) {
+    console.warn("[bo3] Failed enriching player photos:", err);
+    return players;
+  }
 }

@@ -1,6 +1,5 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -33,21 +32,6 @@ import type { MatchWithRelations } from "@/types/database";
 
 interface TeamDetailClientProps {
   data: TeamWithRoster;
-}
-
-function isConfiguredImageHost(url: string): boolean {
-  try {
-    const parsed = new URL(url);
-    if (parsed.protocol !== "https:") return false;
-    const host = parsed.hostname.toLowerCase();
-    return (
-      host === "cdn.pandascore.co" ||
-      host === "bo3.gg" ||
-      host.endsWith(".bo3.gg")
-    );
-  } catch {
-    return false;
-  }
 }
 
 function isValidImageUrl(url: string | null | undefined): url is string {
@@ -581,14 +565,12 @@ interface PlayerAvatarProps {
   name: string;
   imageUrl: string | null;
   sizeClass: string;
-  sizesAttr: string;
 }
 
 function PlayerAvatar({
   name,
   imageUrl,
   sizeClass,
-  sizesAttr,
 }: PlayerAvatarProps) {
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const validUrl = isValidImageUrl(imageUrl) ? imageUrl : null;
@@ -599,13 +581,14 @@ function PlayerAvatar({
       <div
         className={`relative overflow-hidden bg-bg-elevated/80 ${sizeClass}`}
       >
-        <Image
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
           src={validUrl}
           alt={name}
-          fill
-          sizes={sizesAttr}
-          unoptimized={!isConfiguredImageHost(validUrl)}
-          className="object-cover object-top transition-transform duration-300 group-hover:scale-105"
+          loading="lazy"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          className="h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-105"
           onError={() => setFailedUrl(validUrl)}
         />
       </div>
@@ -650,7 +633,6 @@ function PlayerRosterCard({ player, onSelect }: PlayerRosterCardProps) {
           name={player.name}
           imageUrl={player.image_url}
           sizeClass="h-full w-full"
-          sizesAttr="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 220px"
         />
 
         {/* Top Badges Overlay */}
@@ -774,7 +756,6 @@ function PlayerDetailModal({
               name={player.name}
               imageUrl={player.image_url}
               sizeClass="h-32 w-32 shrink-0 rounded-xl border border-border-subtle sm:h-36 sm:w-36"
-              sizesAttr="144px"
             />
 
             <div className="min-w-0 space-y-2">
