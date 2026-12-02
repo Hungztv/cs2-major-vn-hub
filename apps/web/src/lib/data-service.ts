@@ -265,9 +265,8 @@ export const getMatches = cache(async (): Promise<MatchesDataset> => {
         supabase
           .from("match_streams")
           .select(STREAM_COLUMNS)
-          .not("external_stream_id", "like", `${HIGHLIGHT_EXTERNAL_ID_PREFIX}%`)
           .order("viewer_count", { ascending: false })
-          .limit(150),
+          .limit(250),
       ]);
 
     if (
@@ -280,6 +279,9 @@ export const getMatches = cache(async (): Promise<MatchesDataset> => {
       throw new Error(
         tournamentsRes.error?.message ??
           matchesRes.error?.message ??
+          teamsRes.error?.message ??
+          castersRes.error?.message ??
+          streamsRes.error?.message ??
           "Supabase query failed",
       );
     }

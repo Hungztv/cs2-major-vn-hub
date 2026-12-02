@@ -33,6 +33,13 @@ const dayKeyFormatter = new Intl.DateTimeFormat("en-CA", {
   day: "2-digit",
 });
 
+const weekdayDateFormatter = new Intl.DateTimeFormat("vi-VN", {
+  timeZone: VN_TIMEZONE,
+  weekday: "long",
+  day: "2-digit",
+  month: "2-digit",
+});
+
 function toDate(isoUtc: string): Date {
   return new Date(isoUtc);
 }
@@ -51,6 +58,12 @@ export function formatVnDate(isoUtc: string): string {
 export function getVnDayKey(dateOrIso: Date | string): string {
   const date = typeof dateOrIso === "string" ? toDate(dateOrIso) : dateOrIso;
   return dayKeyFormatter.format(date);
+}
+
+/** Returns Vietnamese weekday + dd/MM in Asia/Ho_Chi_Minh (e.g. "Thứ Năm, 03/12"). */
+export function formatVnWeekdayDate(isoUtc: string): string {
+  const raw = weekdayDateFormatter.format(toDate(isoUtc));
+  return raw.charAt(0).toUpperCase() + raw.slice(1);
 }
 
 /**

@@ -10,6 +10,7 @@ import {
 } from "react";
 import {
   CalendarClock,
+  CalendarDays,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -30,7 +31,11 @@ import { MatchCard } from "@/components/MatchCard";
 import { useFollowedTeams } from "@/hooks/useFollowedTeams";
 import { useSpoilerFree } from "@/hooks/useSpoilerFree";
 import type { YouTubeHighlightVideo } from "@/lib/adapters/youtube-rss";
-import { formatVnFullDateTime } from "@/lib/format-time";
+import {
+  formatVnFullDateTime,
+  formatVnWeekdayDate,
+  getVnDayKey,
+} from "@/lib/format-time";
 import type { MatchWithRelations, Tournament } from "@/types/database";
 
 type FilterKey = "all" | "live" | "scheduled" | "finished" | "followed";
@@ -46,6 +51,55 @@ interface TournamentFilterOption {
   matchCount: number;
   liveCount: number;
   latestMs: number;
+}
+
+interface DayMatchGroup {
+  dayKey: string;
+  weekdayLabel: string;
+  matches: MatchWithRelations[];
+}
+
+function groupMatchesByVnDay(
+  list: readonly MatchWithRelations[],
+): DayMatchGroup[] {
+  const groups: DayMatchGroup[] = [];
+  const byKey = new Map<string, DayMatchGroup>();
+
+  for (const match of list) {
+    const dayKey = getVnDayKey(match.scheduled_at);
+    const existing = byKey.get(dayKey);
+    if (existing) {
+      existing.matches.push(match);
+    } else {
+      const created: DayMatchGroup = {
+        dayKey,
+        weekdayLabel: formatVnWeekdayDate(match.scheduled_at),
+        matches: [match],
+      };
+      byKey.set(dayKey, created);
+      groups.push(created);
+    }
+  }
+
+  return groups;
+}
+
+function getRelativeVnDayTag(
+  dayKey: string,
+  nowMs: number | null,
+): { label: string; tone: "today" | "tomorrow" | "yesterday" } | null {
+  if (nowMs === null) return null;
+  const ONE_DAY_MS = 86_400_000;
+  if (dayKey === getVnDayKey(new Date(nowMs))) {
+    return { label: "Hôm nay", tone: "today" };
+  }
+  if (dayKey === getVnDayKey(new Date(nowMs + ONE_DAY_MS))) {
+    return { label: "Ngày mai", tone: "tomorrow" };
+  }
+  if (dayKey === getVnDayKey(new Date(nowMs - ONE_DAY_MS))) {
+    return { label: "Hôm qua", tone: "yesterday" };
+  }
+  return null;
 }
 
 const INITIAL_HIGHLIGHTS_COUNT = 4;
@@ -320,6 +374,15 @@ export function MatchCenterClient({
     return { live, scheduled, finished };
   }, [searchScopedMatches, activeFilter, followedSet]);
 
+  const scheduledDayGroups = useMemo(
+    () => groupMatchesByVnDay(groupedMatches.scheduled),
+    [groupedMatches.scheduled],
+  );
+  const finishedDayGroups = useMemo(
+    () => groupMatchesByVnDay(groupedMatches.finished),
+    [groupedMatches.finished],
+  );
+
   const hasAnyFilter =
     selectedTournamentId !== null ||
     activeFilter !== "all" ||
@@ -384,50 +447,59 @@ export function MatchCenterClient({
 
   return (
     <div className="space-y-4">
-      {/* Compact Single-Bar Hero Header */}
-      <header className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-border-subtle bg-bg-surface px-4 py-2.5">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
-          <h1 className="truncate text-base font-extrabold tracking-tight text-text-primary sm:text-lg">
-            {heroTitle}
-          </h1>
+      {/* Compact Broadcast Hero Strip */}
+      <header className="cs2-tactical-grid cs2-card-shadow relative overflow-hidden rounded-xl border border-border-subtle bg-bg-surface px-4 py-3 sm:px-5">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-cs2-t via-cs2-ct to-transparent opacity-85"
+        />
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
+            <h1 className="truncate text-base font-extrabold tracking-tight text-text-primary sm:text-xl">
+              {heroTitle}
+            </h1>
 
-          {totalLiveCount > 0 ? (
-            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-status-live/15 px-2 py-0.5 font-mono text-[11px] font-bold text-status-live tabular-nums">
-              <span className="animate-live-beacon h-1.5 w-1.5 rounded-full bg-status-live" />
-              {totalLiveCount} LIVE
+            {totalLiveCount > 0 ? (
+              <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-status-live/15 px-2.5 py-0.5 font-mono text-[11px] font-bold text-status-live ring-1 ring-status-live/30 tabular-nums">
+                <span className="animate-live-beacon h-1.5 w-1.5 rounded-full bg-status-live" />
+                {totalLiveCount} trận trực tiếp
+              </span>
+            ) : null}
+
+            {activeTournamentHeader.location ? (
+              <span className="hidden items-center gap-1 text-xs font-medium text-text-secondary sm:inline-flex">
+                <MapPin
+                  className="h-3.5 w-3.5 text-text-muted"
+                  aria-hidden="true"
+                />
+                {activeTournamentHeader.location}
+              </span>
+            ) : null}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
+            <span className="hidden items-center gap-1.5 rounded-lg border border-border-subtle bg-bg-primary/90 px-2.5 py-1.5 font-mono text-[11px] font-semibold text-text-secondary md:inline-flex">
+              <CalendarClock
+                className="h-3.5 w-3.5 text-cs2-ct"
+                aria-hidden="true"
+              />
+              <span>Giờ VN · GMT+7</span>
             </span>
-          ) : null}
-
-          {activeTournamentHeader.location ? (
-            <span className="hidden items-center gap-1 text-xs text-text-muted sm:inline-flex">
-              <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
-              {activeTournamentHeader.location}
-            </span>
-          ) : null}
-        </div>
-
-        <div className="flex shrink-0 items-center gap-2">
-          <span className="hidden items-center gap-1 rounded-md border border-border-subtle bg-bg-primary px-2 py-1 font-mono text-[11px] text-text-muted md:inline-flex">
-            <CalendarClock
-              className="h-3 w-3 text-cs2-ct"
-              aria-hidden="true"
-            />
-            <span>GMT+7</span>
-          </span>
-          <Link
-            href="/standings"
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border-subtle bg-bg-elevated px-3 text-xs font-bold text-text-primary transition-colors hover:border-cs2-t/60 hover:text-cs2-t"
-          >
-            <Trophy className="h-3.5 w-3.5 text-cs2-t" aria-hidden="true" />
-            <span>Bảng Swiss &amp; Playoffs</span>
-          </Link>
+            <Link
+              href="/standings"
+              className="inline-flex h-8.5 items-center gap-1.5 rounded-lg border border-cs2-t/40 bg-bg-elevated px-3 text-xs font-bold text-text-primary transition-colors hover:border-cs2-t hover:text-cs2-t"
+            >
+              <Trophy className="h-3.5 w-3.5 text-cs2-t" aria-hidden="true" />
+              <span>Bảng Swiss &amp; Playoffs</span>
+            </Link>
+          </div>
         </div>
       </header>
 
       {/* Unified Single-Row Filter Toolbar (No horizontal scrollbars) */}
       <section
         aria-label="Bộ lọc trận đấu"
-        className="flex flex-col gap-2.5 rounded-xl border border-border-subtle bg-bg-surface p-2.5 lg:flex-row lg:items-center lg:justify-between"
+        className="cs2-card-shadow flex flex-col gap-2.5 rounded-xl border border-border-subtle bg-bg-surface p-2.5 lg:flex-row lg:items-center lg:justify-between"
       >
         {/* Left: Status Tabs + Followed */}
         <div
@@ -561,79 +633,128 @@ export function MatchCenterClient({
         </div>
       </section>
 
-      {/* Primary Content: Compact Scannable Match List (LIVE -> UPCOMING -> FINISHED) */}
+      {/* Primary Content: Broadcast LIVE Spotlight + Day-Grouped HLTV/VLR Schedule */}
       {hasVisibleMatches ? (
-        <div className="space-y-5">
-          {/* Block 1: LIVE Matches */}
+        <div className="space-y-6">
+          {/* Block 1: LIVE Matches Spotlight */}
           {showLiveBlock ? (
             <section
               aria-label="Trận đấu đang diễn ra trực tiếp"
-              className="space-y-2 rounded-xl border border-status-live/30 bg-status-live/[0.03] p-2.5 sm:p-3"
+              className="cs2-card-shadow overflow-hidden rounded-xl border border-status-live/35 bg-bg-surface"
             >
-              <div className="flex items-center justify-between gap-2 px-1">
+              <div className="flex items-center justify-between gap-2 border-b border-status-live/20 bg-status-live/[0.07] px-4 py-2.5">
                 <div className="flex items-center gap-2">
-                  <Radio
-                    className="h-4 w-4 text-status-live"
-                    aria-hidden="true"
-                  />
+                  <span className="flex h-6 w-6 items-center justify-center rounded-md bg-status-live/15 text-status-live">
+                    <Radio className="h-3.5 w-3.5" aria-hidden="true" />
+                  </span>
                   <h2 className="text-sm font-extrabold tracking-tight text-text-primary">
-                    Đang diễn ra
+                    Đang trực tiếp
                   </h2>
                   <span className="inline-flex items-center gap-1 rounded-full bg-status-live/15 px-2 py-0.5 font-mono text-[11px] font-bold text-status-live tabular-nums">
                     <span className="animate-live-beacon h-1.5 w-1.5 rounded-full bg-status-live" />
                     {groupedMatches.live.length}
                   </span>
                 </div>
-                <span className="hidden text-[11px] font-medium text-status-live/85 sm:inline">
-                  Cập nhật trực tiếp
+                <span className="hidden text-[11px] font-semibold text-status-live/85 sm:inline">
+                  Cập nhật tỷ số &amp; map trực tiếp
                 </span>
               </div>
 
-              <div className="space-y-1.5">
+              <div className="divide-y divide-border-subtle/75">
                 {groupedMatches.live.map((match) => (
-                  <MatchCard key={match.id} match={match} nowMs={nowMs} />
+                  <MatchCard
+                    key={match.id}
+                    match={match}
+                    nowMs={nowMs}
+                    variant="row"
+                  />
                 ))}
               </div>
             </section>
           ) : null}
 
-          {/* Block 2: Upcoming Matches */}
+          {/* Block 2: Upcoming Matches (Grouped by VN Calendar Day) */}
           {showScheduledBlock ? (
-            <section aria-label="Trận đấu sắp diễn ra" className="space-y-2">
-              <div className="flex items-center justify-between gap-2 border-b border-border-subtle pb-1.5">
+            <section aria-label="Trận đấu sắp diễn ra" className="space-y-3">
+              <div className="flex items-center justify-between gap-2 px-0.5">
                 <div className="flex items-center gap-2">
-                  <Clock className="h-4 w-4 text-cs2-ct" aria-hidden="true" />
-                  <h2 className="text-sm font-extrabold tracking-tight text-text-primary">
-                    Sắp diễn ra
+                  <span className="flex h-6 w-6 items-center justify-center rounded-md bg-cs2-ct/15 text-cs2-ct">
+                    <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                  </span>
+                  <h2 className="text-sm font-extrabold tracking-tight text-text-primary sm:text-[15px]">
+                    Lịch thi đấu sắp tới
                   </h2>
                   <span className="rounded-full bg-bg-elevated px-2 py-0.5 font-mono text-[11px] font-bold text-text-secondary tabular-nums">
                     {groupedMatches.scheduled.length}
                   </span>
                 </div>
                 <span className="font-mono text-[11px] text-text-muted">
-                  Gần nhất trước · GMT+7
+                  Sắp xếp theo giờ VN (GMT+7)
                 </span>
               </div>
 
-              <div className="space-y-1.5">
-                {groupedMatches.scheduled.map((match) => (
-                  <MatchCard key={match.id} match={match} nowMs={nowMs} />
-                ))}
+              <div className="space-y-3">
+                {scheduledDayGroups.map((dayGroup) => {
+                  const relTag = getRelativeVnDayTag(dayGroup.dayKey, nowMs);
+                  return (
+                    <div
+                      key={dayGroup.dayKey}
+                      className="cs2-card-shadow overflow-hidden rounded-xl border border-border-subtle bg-bg-surface"
+                    >
+                      <div className="flex items-center justify-between gap-2 border-b border-border-subtle bg-bg-elevated/55 px-4 py-2">
+                        <div className="flex items-center gap-2">
+                          <CalendarDays
+                            className="h-3.5 w-3.5 text-cs2-ct"
+                            aria-hidden="true"
+                          />
+                          {relTag ? (
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[11px] font-bold ${
+                                relTag.tone === "today"
+                                  ? "bg-cs2-t/18 text-cs2-t"
+                                  : "bg-cs2-ct/15 text-cs2-ct"
+                              }`}
+                            >
+                              {relTag.label}
+                            </span>
+                          ) : null}
+                          <h3 className="text-xs font-bold text-text-primary sm:text-[13px]">
+                            {dayGroup.weekdayLabel}
+                          </h3>
+                        </div>
+                        <span className="font-mono text-[11px] font-semibold text-text-muted tabular-nums">
+                          {dayGroup.matches.length} trận
+                        </span>
+                      </div>
+
+                      <div className="divide-y divide-border-subtle/75">
+                        {dayGroup.matches.map((match) => (
+                          <MatchCard
+                            key={match.id}
+                            match={match}
+                            nowMs={nowMs}
+                            variant="row"
+                            hideDateInTime
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </section>
           ) : null}
 
-          {/* Block 3: Finished Matches */}
+          {/* Block 3: Finished Matches (Grouped by VN Calendar Day) */}
           {showFinishedBlock ? (
-            <section aria-label="Trận đấu đã kết thúc" className="space-y-2">
-              <div className="flex items-center justify-between gap-2 border-b border-border-subtle pb-1.5">
+            <section aria-label="Trận đấu đã kết thúc" className="space-y-3">
+              <div className="flex items-center justify-between gap-2 px-0.5">
                 <div className="flex items-center gap-2">
-                  <CheckCircle2
-                    className="h-4 w-4 text-text-secondary"
-                    aria-hidden="true"
-                  />
-                  <h2 className="text-sm font-extrabold tracking-tight text-text-primary">
-                    Đã kết thúc
+                  <span className="flex h-6 w-6 items-center justify-center rounded-md bg-bg-elevated text-text-secondary">
+                    <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  </span>
+                  <h2 className="text-sm font-extrabold tracking-tight text-text-primary sm:text-[15px]">
+                    Kết quả gần đây
                   </h2>
                   <span className="rounded-full bg-bg-elevated px-2 py-0.5 font-mono text-[11px] font-bold text-text-secondary tabular-nums">
                     {groupedMatches.finished.length}
@@ -644,10 +765,54 @@ export function MatchCenterClient({
                 </span>
               </div>
 
-              <div className="space-y-1.5">
-                {groupedMatches.finished.map((match) => (
-                  <MatchCard key={match.id} match={match} nowMs={nowMs} />
-                ))}
+              <div className="space-y-3">
+                {finishedDayGroups.map((dayGroup) => {
+                  const relTag = getRelativeVnDayTag(dayGroup.dayKey, nowMs);
+                  return (
+                    <div
+                      key={dayGroup.dayKey}
+                      className="cs2-card-shadow overflow-hidden rounded-xl border border-border-subtle bg-bg-surface"
+                    >
+                      <div className="flex items-center justify-between gap-2 border-b border-border-subtle bg-bg-elevated/45 px-4 py-2">
+                        <div className="flex items-center gap-2">
+                          <CalendarDays
+                            className="h-3.5 w-3.5 text-text-muted"
+                            aria-hidden="true"
+                          />
+                          {relTag ? (
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[11px] font-bold ${
+                                relTag.tone === "today"
+                                  ? "bg-cs2-t/18 text-cs2-t"
+                                  : "bg-bg-primary text-text-secondary"
+                              }`}
+                            >
+                              {relTag.label}
+                            </span>
+                          ) : null}
+                          <h3 className="text-xs font-bold text-text-primary sm:text-[13px]">
+                            {dayGroup.weekdayLabel}
+                          </h3>
+                        </div>
+                        <span className="font-mono text-[11px] font-semibold text-text-muted tabular-nums">
+                          {dayGroup.matches.length} trận
+                        </span>
+                      </div>
+
+                      <div className="divide-y divide-border-subtle/75">
+                        {dayGroup.matches.map((match) => (
+                          <MatchCard
+                            key={match.id}
+                            match={match}
+                            nowMs={nowMs}
+                            variant="row"
+                            hideDateInTime
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </section>
           ) : null}
