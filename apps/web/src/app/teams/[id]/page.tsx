@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { TeamDetailClient } from "@/components/TeamDetailClient";
 import { getTeamWithRoster } from "@/lib/data-service";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 3600;
 
 interface TeamPageProps {
   params: Promise<{ id: string }>;

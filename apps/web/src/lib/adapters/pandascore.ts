@@ -814,6 +814,7 @@ interface PandaScoreTeamDetailRaw extends PandaScoreTeam {
 export interface NormalizedTeamPlayer {
   id: string;
   pandascore_id: number | null;
+  slug?: string | null;
   name: string;
   first_name: string | null;
   last_name: string | null;
@@ -823,6 +824,10 @@ export interface NormalizedTeamPlayer {
   role: string | null;
   image_url: string | null;
   active: boolean;
+  is_coach?: boolean;
+  six_month_avg_rating?: number | null;
+  joined_team_at?: string | null;
+  total_prize?: number | null;
 }
 
 export interface NormalizedTeamRoster {

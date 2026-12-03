@@ -8,6 +8,7 @@ import {
   EyeOff,
   Moon,
   Radio,
+  Shield,
   Sun,
   Trophy,
 } from "lucide-react";
@@ -18,6 +19,7 @@ import { useTheme } from "@/hooks/useTheme";
 const NAV_ITEMS = [
   { href: "/", label: "Lịch đấu", icon: CalendarDays },
   { href: "/standings", label: "Bảng Swiss & Playoffs", icon: Trophy },
+  { href: "/teams", label: "Đội tuyển", icon: Shield },
 ] as const;
 
 interface NavbarProps {
@@ -32,6 +34,7 @@ export function Navbar({ primaryLiveMatchId }: NavbarProps) {
   const isMatchesRoute = pathname === "/" || pathname.startsWith("/matches/");
   const isWatchRoute = pathname.startsWith("/matches/");
   const isStandingsRoute = pathname.startsWith("/standings");
+  const isTeamsRoute = pathname.startsWith("/teams");
 
   return (
     <>
@@ -82,7 +85,11 @@ export function Navbar({ primaryLiveMatchId }: NavbarProps) {
             >
               {NAV_ITEMS.map((item) => {
                 const isActive =
-                  item.href === "/" ? isMatchesRoute : isStandingsRoute;
+                  item.href === "/"
+                    ? isMatchesRoute
+                    : item.href === "/standings"
+                      ? isStandingsRoute
+                      : isTeamsRoute;
                 const Icon = item.icon;
                 return (
                   <Link
@@ -174,45 +181,55 @@ export function Navbar({ primaryLiveMatchId }: NavbarProps) {
         </div>
       </header>
 
-      {/* Mobile Bottom Navigation Bar (one-handed 375px+ ergonomics) */}
+      {/* Mobile Bottom Navigation Bar (one-handed 360px+ ergonomics, 4 balanced tabs) */}
       <nav
         aria-label="Điều hướng di động"
         className="fixed inset-x-0 bottom-0 z-40 border-t border-border-subtle bg-bg-primary/95 backdrop-blur-md sm:hidden"
       >
-        <div className="grid grid-cols-3">
+        <div className="grid grid-cols-4">
           <Link
             href="/"
-            className={`flex min-h-[56px] flex-col items-center justify-center gap-1 text-xs font-medium ${
+            className={`flex min-h-[56px] flex-col items-center justify-center gap-1 px-0.5 text-[10px] font-semibold leading-tight whitespace-nowrap ${
               pathname === "/" ? "text-cs2-t" : "text-text-secondary"
             }`}
           >
-            <CalendarDays className="h-5 w-5" aria-hidden="true" />
-            <span>Lịch đấu</span>
+            <CalendarDays className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
+            <span className="truncate">Lịch đấu</span>
           </Link>
 
           <Link
             href={
               primaryLiveMatchId ? `/matches/${primaryLiveMatchId}` : "/"
             }
-            className={`flex min-h-[56px] flex-col items-center justify-center gap-1 text-xs font-medium ${
+            className={`flex min-h-[56px] flex-col items-center justify-center gap-1 px-0.5 text-[10px] font-semibold leading-tight whitespace-nowrap ${
               isWatchRoute ? "text-status-live" : "text-text-secondary"
             }`}
           >
             <span className="relative flex items-center justify-center">
-              <Radio className="h-5 w-5" aria-hidden="true" />
+              <Radio className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
               <span className="animate-live-beacon absolute -top-0.5 -right-1 h-2 w-2 rounded-full bg-status-live" />
             </span>
-            <span>Xem Live</span>
+            <span className="truncate">Xem Live</span>
           </Link>
 
           <Link
             href="/standings"
-            className={`flex min-h-[56px] flex-col items-center justify-center gap-1 text-xs font-medium ${
+            className={`flex min-h-[56px] flex-col items-center justify-center gap-1 px-0.5 text-[10px] font-semibold leading-tight whitespace-nowrap ${
               isStandingsRoute ? "text-cs2-t" : "text-text-secondary"
             }`}
           >
-            <Trophy className="h-5 w-5" aria-hidden="true" />
-            <span>Swiss &amp; Playoffs</span>
+            <Trophy className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
+            <span className="truncate">Swiss &amp; PO</span>
+          </Link>
+
+          <Link
+            href="/teams"
+            className={`flex min-h-[56px] flex-col items-center justify-center gap-1 px-0.5 text-[10px] font-semibold leading-tight whitespace-nowrap ${
+              isTeamsRoute ? "text-cs2-t" : "text-text-secondary"
+            }`}
+          >
+            <Shield className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
+            <span className="truncate">Đội tuyển</span>
           </Link>
         </div>
       </nav>

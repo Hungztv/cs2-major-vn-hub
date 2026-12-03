@@ -3,16 +3,25 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import {
+  ArrowDownRight,
   ArrowLeft,
+  ArrowUpRight,
+  Award,
   Calendar,
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
   Crosshair,
+  DollarSign,
+  ExternalLink,
   Eye,
   EyeOff,
   Flag,
   Globe,
   Loader2,
+  Map as MapIcon,
   Shield,
+  Star,
   Swords,
   Trophy,
   User,
@@ -21,6 +30,7 @@ import {
 } from "lucide-react";
 import { MatchCard } from "@/components/MatchCard";
 import { TeamLogo } from "@/components/TeamLogo";
+import { useFollowedTeams } from "@/hooks/useFollowedTeams";
 import { useSpoilerFree } from "@/hooks/useSpoilerFree";
 import type {
   NormalizedPlayerDetail,
@@ -133,12 +143,48 @@ function getPlayerInitials(name: string): string {
   return cleaned.slice(0, 2).toUpperCase();
 }
 
+function formatUsdAmount(amount: number | null | undefined): string | null {
+  if (amount === null || amount === undefined || !Number.isFinite(amount) || amount <= 0) {
+    return null;
+  }
+  return `$${Math.round(amount).toLocaleString("en-US")}`;
+}
+
+function formatMonthYear(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const match = iso.match(/^(\d{4})-(\d{2})/);
+  if (match) return `${match[2]}/${match[1]}`;
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return null;
+  const mm = String(parsed.getUTCMonth() + 1).padStart(2, "0");
+  return `${mm}/${parsed.getUTCFullYear()}`;
+}
+
+function formatYearOnly(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const match = iso.match(/^(\d{4})/);
+  if (match) return match[1]!;
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return String(parsed.getUTCFullYear());
+}
+
+function formatAchievementPlacement(raw: string): string {
+  const lower = raw.trim().toLowerCase();
+  if (lower === "winner" || lower === "1st" || lower === "1") return "Vô địch (1st)";
+  if (lower === "runner-up" || lower === "2nd" || lower === "2") return "Á quân (2nd)";
+  if (lower === "3rd" || lower === "3" || lower === "3rd-4th") return "Hạng 3–4";
+  return raw.charAt(0).toUpperCase() + raw.slice(1);
+}
+
 export function TeamDetailClient({ data }: TeamDetailClientProps) {
-  const { team, players, matches, stats } = data;
+  const { team, players, matches, stats, map_pool: mapPool, pro_meta: proMeta } = data;
   const { isSpoilerFree, shouldHide, isLocallyRevealed, toggleLocalReveal } =
     useSpoilerFree();
+  const { isFollowing, toggleFollowTeam } = useFollowedTeams();
 
   const [nowMs, setNowMs] = useState<number | null>(null);
+  const [showAllAchievements, setShowAllAchievements] = useState(false);
   const [selectedPlayer, setSelectedPlayer] =
     useState<NormalizedTeamPlayer | null>(null);
   const [playerDetailsCache, setPlayerDetailsCache] = useState<
@@ -242,7 +288,49 @@ export function TeamDetailClient({ data }: TeamDetailClientProps) {
   const teamFlag = countryCodeToFlag(team.country_code);
   const teamCountry = getCountryNameVi(team.country_code);
   const regionLabel =
-    team.region ?? teamCountry ?? "Quốc tế";
+    proMeta.region_name ?? team.region ?? teamCountry ?? "Quốc tế";
+  const foundedYear = formatYearOnly(proMeta.est_date);
+  const earnedFormatted = formatUsdAmount(proMeta.six_month_earned);
+  const followed = isFollowing(team.id);
+
+  const socialItems = useMemo(() => {
+    const items: Array<{ key: string; label: string; url: string }> = [];
+    if (proMeta.socials.twitter) {
+      items.push({ key: "x", label: "X / Twitter", url: proMeta.socials.twitter });
+    }
+    if (proMeta.socials.youtube) {
+      items.push({ key: "yt", label: "YouTube", url: proMeta.socials.youtube });
+    }
+    if (proMeta.socials.twitch) {
+      items.push({ key: "tw", label: "Twitch", url: proMeta.socials.twitch });
+    }
+    if (proMeta.socials.instagram) {
+      items.push({ key: "ig", label: "Instagram", url: proMeta.socials.instagram });
+    }
+    if (proMeta.socials.website) {
+      items.push({ key: "web", label: "Website", url: proMeta.socials.website });
+    }
+    return items;
+  }, [proMeta.socials]);
+
+  const activePlayersList = useMemo(
+    () =>
+      players.filter(
+        (p) => !p.is_coach && p.role?.toLowerCase() !== "coach",
+      ),
+    [players],
+  );
+  const coachesList = useMemo(
+    () =>
+      players.filter(
+        (p) => Boolean(p.is_coach) || p.role?.toLowerCase() === "coach",
+      ),
+    [players],
+  );
+
+  const visibleAchievements = showAllAchievements
+    ? proMeta.achievements
+    : proMeta.achievements.slice(0, 6);
 
   const activePlayerDetail: NormalizedTeamPlayer | null = useMemo(() => {
     if (!selectedPlayer) return null;
@@ -267,11 +355,17 @@ export function TeamDetailClient({ data }: TeamDetailClientProps) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <Link
-            href="/"
+            href="/teams"
             className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-border-subtle bg-bg-surface px-3 text-xs font-semibold text-text-secondary transition-colors hover:border-border-strong hover:text-text-primary"
           >
             <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-            <span>Quay lại Lịch đấu</span>
+            <span>Danh bạ Đội tuyển</span>
+          </Link>
+          <Link
+            href="/"
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-border-subtle bg-bg-surface px-3 text-xs font-semibold text-text-secondary transition-colors hover:border-border-strong hover:text-text-primary"
+          >
+            <span>Lịch đấu</span>
           </Link>
           <Link
             href="/standings"
@@ -293,15 +387,43 @@ export function TeamDetailClient({ data }: TeamDetailClientProps) {
         className="cs2-tactical-grid cs2-card-shadow overflow-hidden rounded-xl border border-border-subtle bg-bg-surface p-5 sm:p-6"
       >
         <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-          {/* Identity: Large Real Logo + Name + Region */}
-          <div className="flex items-center gap-4 sm:gap-5">
+          {/* Identity: Large Real Logo + World Rank + Name + Region + Earnings + Follow + Socials */}
+          <div className="flex min-w-0 flex-1 items-start gap-4 sm:items-center sm:gap-5">
             <TeamLogo team={team} size="xl" />
 
-            <div className="min-w-0 space-y-2">
+            <div className="min-w-0 flex-1 space-y-2">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="rounded-md border border-cs2-t/40 bg-cs2-t/12 px-2 py-0.5 font-mono text-xs font-extrabold tracking-wide text-cs2-t">
+                {proMeta.rank !== null ? (
+                  <span className="inline-flex items-center gap-1 rounded-md border border-cs2-t/50 bg-cs2-t/15 px-2 py-0.5 font-mono text-xs font-extrabold text-cs2-t tabular-nums">
+                    <span>World #{proMeta.rank}</span>
+                    {proMeta.rank_diff !== null && proMeta.rank_diff !== 0 ? (
+                      <span
+                        className={`inline-flex items-center text-[11px] ${
+                          proMeta.rank_diff > 0
+                            ? "text-status-qualified"
+                            : "text-status-eliminated"
+                        }`}
+                        title={
+                          proMeta.rank_diff > 0
+                            ? `Tăng ${proMeta.rank_diff} bậc`
+                            : `Giảm ${Math.abs(proMeta.rank_diff)} bậc`
+                        }
+                      >
+                        {proMeta.rank_diff > 0 ? (
+                          <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+                        ) : (
+                          <ArrowDownRight className="h-3 w-3" aria-hidden="true" />
+                        )}
+                        {Math.abs(proMeta.rank_diff)}
+                      </span>
+                    ) : null}
+                  </span>
+                ) : null}
+
+                <span className="rounded-md border border-border-subtle bg-bg-elevated px-2 py-0.5 font-mono text-xs font-extrabold tracking-wide text-text-primary">
                   {team.acronym}
                 </span>
+
                 <span className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-bg-elevated/80 px-2.5 py-0.5 text-xs font-semibold text-text-secondary">
                   {teamFlag ? (
                     <span aria-hidden="true">{teamFlag}</span>
@@ -315,15 +437,71 @@ export function TeamDetailClient({ data }: TeamDetailClientProps) {
                     </span>
                   ) : null}
                 </span>
+
+                {foundedYear ? (
+                  <span className="rounded-md border border-border-subtle bg-bg-primary/70 px-2 py-0.5 font-mono text-[11px] font-semibold text-text-muted">
+                    Est. {foundedYear}
+                  </span>
+                ) : null}
               </div>
 
-              <h1 className="truncate text-2xl font-extrabold tracking-tight text-text-primary sm:text-3xl">
-                {team.name}
-              </h1>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h1 className="truncate text-2xl font-extrabold tracking-tight text-text-primary sm:text-3xl">
+                  {team.name}
+                </h1>
 
-              <p className="text-xs text-text-secondary sm:text-sm">
-                Đội hình CS2 chuyên nghiệp · {players.length > 0 ? `${players.length} tuyển thủ` : "Đang cập nhật đội hình"} · {matches.length} trận trong hệ thống
-              </p>
+                <button
+                  type="button"
+                  onClick={() => toggleFollowTeam(team.id)}
+                  aria-pressed={followed}
+                  className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-bold transition-colors ${
+                    followed
+                      ? "border-cs2-t bg-cs2-t/15 text-cs2-t hover:bg-cs2-t/25"
+                      : "border-border-subtle bg-bg-primary text-text-secondary hover:border-border-strong hover:text-text-primary"
+                  }`}
+                >
+                  <Star
+                    className={`h-3.5 w-3.5 ${followed ? "fill-cs2-t text-cs2-t" : ""}`}
+                    aria-hidden="true"
+                  />
+                  <span>{followed ? "Đang theo dõi" : "Theo dõi"}</span>
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-text-secondary sm:text-sm">
+                <span>
+                  {activePlayersList.length > 0
+                    ? `${activePlayersList.length} tuyển thủ${coachesList.length > 0 ? ` · ${coachesList.length} HLV` : ""}`
+                    : "Đang cập nhật đội hình"}
+                </span>
+
+                {earnedFormatted ? (
+                  <span className="inline-flex items-center gap-1 font-mono text-xs font-bold text-status-qualified tabular-nums">
+                    <DollarSign className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{earnedFormatted.slice(1)}</span>
+                    <span className="font-sans text-[11px] font-medium text-text-muted">
+                      (thưởng 6 tháng)
+                    </span>
+                  </span>
+                ) : null}
+              </div>
+
+              {socialItems.length > 0 ? (
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  {socialItems.map((social) => (
+                    <a
+                      key={social.key}
+                      href={social.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex h-7 items-center gap-1 rounded-md border border-border-subtle bg-bg-primary/70 px-2.5 text-[11px] font-semibold text-text-secondary transition-colors hover:border-cs2-t/60 hover:text-cs2-t"
+                    >
+                      <span>{social.label}</span>
+                      <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                    </a>
+                  ))}
+                </div>
+              ) : null}
             </div>
           </div>
 
@@ -439,31 +617,32 @@ export function TeamDetailClient({ data }: TeamDetailClientProps) {
         </div>
       </section>
 
-      {/* 5-Player Roster Grid */}
-      <section aria-label="Đội hình thi đấu" className="space-y-3.5">
+      {/* 5-Player Roster & Coach Grid */}
+      <section aria-label="Đội hình thi đấu và huấn luyện viên" className="space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Users className="h-5 w-5 text-cs2-ct" aria-hidden="true" />
             <h2 className="text-lg font-extrabold tracking-tight text-text-primary">
-              Đội hình thi đấu
+              Đội hình &amp; HLV
             </h2>
             {players.length > 0 ? (
               <span className="rounded-md border border-border-subtle bg-bg-surface px-2 py-0.5 font-mono text-xs font-bold text-text-secondary tabular-nums">
-                {players.length} tuyển thủ
+                {activePlayersList.length} tuyển thủ
+                {coachesList.length > 0 ? ` + ${coachesList.length} HLV` : ""}
               </span>
             ) : null}
           </div>
 
           {players.length > 0 ? (
             <p className="text-xs text-text-muted">
-              Bấm vào từng tuyển thủ để xem hồ sơ chi tiết
+              Bấm vào từng thành viên để xem hồ sơ chi tiết
             </p>
           ) : null}
         </div>
 
         {players.length > 0 ? (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-            {players.map((player) => (
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-6">
+            {[...activePlayersList, ...coachesList].map((player) => (
               <PlayerRosterCard
                 key={player.id}
                 player={player}
@@ -487,6 +666,191 @@ export function TeamDetailClient({ data }: TeamDetailClientProps) {
           </div>
         )}
       </section>
+
+      {/* Map Pool & Winrate + Achievements (2-column on desktop when both exist) */}
+      {(mapPool.length > 0 || proMeta.achievements.length > 0) ? (
+        <div
+          className={`grid grid-cols-1 gap-5 ${
+            mapPool.length > 0 && proMeta.achievements.length > 0
+              ? "lg:grid-cols-2"
+              : ""
+          }`}
+        >
+          {/* Map Pool & Winrate */}
+          {mapPool.length > 0 ? (
+            <section
+              aria-label="Bảng Map Pool và tỷ lệ thắng"
+              className="cs2-card-shadow rounded-xl border border-border-subtle bg-bg-surface p-4 sm:p-5"
+            >
+              <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <MapIcon className="h-4 w-4 text-cs2-t" aria-hidden="true" />
+                  <h2 className="text-base font-extrabold tracking-tight text-text-primary">
+                    Map Pool &amp; Tỷ lệ thắng
+                  </h2>
+                </div>
+                <span className="font-mono text-[11px] text-text-muted tabular-nums">
+                  {mapPool.length} map đã đấu
+                </span>
+              </div>
+
+              {hideTeamStats ? (
+                <div className="flex items-center justify-between gap-3 rounded-lg border border-cs2-t/30 bg-cs2-t/8 p-3.5 text-xs text-text-secondary">
+                  <div className="flex items-center gap-2">
+                    <Shield className="h-4 w-4 shrink-0 text-cs2-t" aria-hidden="true" />
+                    <span>
+                      Tỷ lệ thắng Map Pool đang ẩn bởi Chống Spoiler.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => toggleLocalReveal(statsRevealKey)}
+                    className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded border border-cs2-t/45 bg-cs2-t/15 px-2.5 py-1 text-[11px] font-bold text-cs2-t hover:bg-cs2-t/25"
+                  >
+                    <Eye className="h-3 w-3" aria-hidden="true" />
+                    <span>Hiện</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {mapPool.map((entry) => {
+                    const barColor =
+                      entry.win_rate >= 60
+                        ? "bg-status-qualified"
+                        : entry.win_rate >= 45
+                          ? "bg-cs2-t"
+                          : "bg-status-eliminated";
+                    const textColor =
+                      entry.win_rate >= 60
+                        ? "text-status-qualified"
+                        : entry.win_rate >= 45
+                          ? "text-cs2-t"
+                          : "text-status-eliminated";
+
+                    return (
+                      <div key={entry.map_name} className="space-y-1">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold text-text-primary">
+                              {entry.map_name}
+                            </span>
+                            <span className="font-mono text-[11px] text-text-muted tabular-nums">
+                              {entry.played} trận ({entry.wins}W-{entry.losses}L)
+                            </span>
+                          </div>
+                          <span
+                            className={`font-mono text-xs font-extrabold tabular-nums ${textColor}`}
+                          >
+                            {entry.win_rate}%
+                          </span>
+                        </div>
+
+                        <div className="h-2 w-full overflow-hidden rounded-full bg-bg-primary">
+                          <div
+                            className={`h-full rounded-full transition-all ${barColor}`}
+                            style={{ width: `${Math.max(4, entry.win_rate)}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          ) : null}
+
+          {/* Achievements & Trophies */}
+          {proMeta.achievements.length > 0 ? (
+            <section
+              aria-label="Thành tích và danh hiệu"
+              className="cs2-card-shadow rounded-xl border border-border-subtle bg-bg-surface p-4 sm:p-5"
+            >
+              <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Award className="h-4 w-4 text-cs2-t" aria-hidden="true" />
+                  <h2 className="text-base font-extrabold tracking-tight text-text-primary">
+                    Thành tích &amp; Danh hiệu
+                  </h2>
+                </div>
+                <span className="font-mono text-[11px] text-text-muted tabular-nums">
+                  {proMeta.achievements.length} giải
+                </span>
+              </div>
+
+              <div className="divide-y divide-border-subtle/70">
+                {visibleAchievements.map((ach) => {
+                  const prizeText = formatUsdAmount(ach.prize);
+                  const dateText = formatMonthYear(ach.date);
+                  const isTierS = ach.tier === "s";
+                  const isTierA = ach.tier === "a";
+
+                  return (
+                    <div
+                      key={ach.id}
+                      className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded bg-cs2-t/15 px-1.5 py-0.5 text-[10px] font-extrabold text-cs2-t">
+                            {formatAchievementPlacement(ach.title)}
+                          </span>
+                          {isTierS ? (
+                            <span className="rounded border border-cs2-t/40 bg-cs2-t/10 px-1.5 py-0.5 font-mono text-[10px] font-bold text-cs2-t">
+                              Tier S
+                            </span>
+                          ) : isTierA ? (
+                            <span className="rounded border border-cs2-ct/40 bg-cs2-ct/10 px-1.5 py-0.5 font-mono text-[10px] font-bold text-cs2-ct">
+                              Tier A
+                            </span>
+                          ) : null}
+                        </div>
+                        <p className="truncate text-xs font-bold text-text-primary sm:text-sm">
+                          {ach.tournament_name}
+                        </p>
+                      </div>
+
+                      <div className="shrink-0 text-right">
+                        {prizeText ? (
+                          <p className="font-mono text-xs font-bold text-status-qualified tabular-nums">
+                            {prizeText}
+                          </p>
+                        ) : null}
+                        {dateText ? (
+                          <p className="font-mono text-[10px] text-text-muted tabular-nums">
+                            {dateText}
+                          </p>
+                        ) : null}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {proMeta.achievements.length > 6 ? (
+                <button
+                  type="button"
+                  onClick={() => setShowAllAchievements((prev) => !prev)}
+                  className="mt-3 inline-flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border-subtle bg-bg-primary/70 py-2 text-xs font-semibold text-text-secondary transition-colors hover:border-border-strong hover:text-text-primary"
+                >
+                  {showAllAchievements ? (
+                    <>
+                      <span>Thu gọn</span>
+                      <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                    </>
+                  ) : (
+                    <>
+                      <span>
+                        Xem thêm ({proMeta.achievements.length - 6} danh hiệu)
+                      </span>
+                      <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                    </>
+                  )}
+                </button>
+              ) : null}
+            </section>
+          ) : null}
+        </div>
+      ) : null}
 
       {/* Team Matches & Results */}
       <section aria-label="Lịch đấu và kết quả của đội" className="space-y-5">
@@ -617,14 +981,24 @@ interface PlayerRosterCardProps {
 
 function PlayerRosterCard({ player, onSelect }: PlayerRosterCardProps) {
   const fullName = getFullName(player.first_name, player.last_name);
-  const roleLabel = formatRoleLabel(player.role);
+  const roleLabel = formatRoleLabel(
+    player.is_coach ? "coach" : player.role,
+  );
   const flag = countryCodeToFlag(player.nationality);
   const countryName = getCountryNameVi(player.nationality);
+  const joinedLabel = formatMonthYear(player.joined_team_at);
+  const ratingText =
+    typeof player.six_month_avg_rating === "number" &&
+    Number.isFinite(player.six_month_avg_rating) &&
+    player.six_month_avg_rating > 0
+      ? player.six_month_avg_rating.toFixed(1)
+      : null;
 
   return (
     <button
       type="button"
       onClick={onSelect}
+      data-player-slug={player.slug ?? ""}
       className="group cs2-card-shadow flex cursor-pointer flex-col overflow-hidden rounded-xl border border-border-subtle bg-bg-surface text-left transition-all hover:-translate-y-0.5 hover:border-cs2-t/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cs2-t"
     >
       {/* Portrait Area */}
@@ -657,6 +1031,16 @@ function PlayerRosterCard({ player, onSelect }: PlayerRosterCardProps) {
             </span>
           ) : null}
         </div>
+
+        {/* Bottom-right 6-month BO3 Rating Badge */}
+        {ratingText ? (
+          <span
+            title="Rating trung bình 6 tháng (BO3.gg, thang 10)"
+            className="pointer-events-none absolute right-2 bottom-2 inline-flex items-center gap-1 rounded-md border border-cs2-t/45 bg-bg-primary/90 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-cs2-t tabular-nums backdrop-blur-sm"
+          >
+            <span>★ {ratingText}</span>
+          </span>
+        ) : null}
       </div>
 
       {/* Player Meta Body */}
@@ -666,13 +1050,18 @@ function PlayerRosterCard({ player, onSelect }: PlayerRosterCardProps) {
             {player.name}
           </p>
           <p className="truncate text-xs text-text-secondary">
-            {fullName ?? "Tuyển thủ CS2"}
+            {fullName ?? (player.is_coach ? "Huấn luyện viên" : "Tuyển thủ CS2")}
           </p>
+          {joinedLabel ? (
+            <p className="truncate font-mono text-[10px] text-text-muted tabular-nums">
+              Gia nhập {joinedLabel}
+            </p>
+          ) : null}
         </div>
 
         <div className="flex items-center justify-between gap-2 border-t border-border-subtle/70 pt-2 text-[11px] text-text-muted">
           <span className="truncate font-mono tabular-nums">
-            {player.age ? `${player.age} tuổi` : (countryName ?? "Pro Player")}
+            {player.age ? `${player.age} tuổi` : (countryName ?? "Pro")}
           </span>
           <span className="inline-flex shrink-0 items-center gap-0.5 font-semibold text-cs2-ct transition-transform group-hover:translate-x-0.5">
             <span>Chi tiết</span>

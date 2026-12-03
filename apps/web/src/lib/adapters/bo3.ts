@@ -728,14 +728,68 @@ export interface Bo3PlayerProfile {
   image_url: string | null;
   is_coach: boolean;
   active: boolean;
+  country_code: string | null;
+  six_month_avg_rating: number | null;
+  total_prize: number | null;
+  joined_team_at: string | null;
 }
 
-async function fetchBo3JsonObject(path: string): Promise<UnknownRecord | null> {
+export interface Bo3TeamRankingEntry {
+  bo3_id: number;
+  slug: string;
+  name: string;
+  acronym: string | null;
+  rank: number | null;
+  rank_diff: number | null;
+  six_month_earned: number | null;
+  country_code: string | null;
+  region_name: string | null;
+  image_url: string | null;
+}
+
+export interface Bo3TeamAchievement {
+  id: string;
+  date: string | null;
+  title: string;
+  tournament_name: string;
+  tier: string | null;
+  prize: number | null;
+}
+
+export interface Bo3TeamSocialLinks {
+  twitter: string | null;
+  youtube: string | null;
+  twitch: string | null;
+  instagram: string | null;
+  website: string | null;
+}
+
+export interface Bo3TeamDetailedProfile {
+  bo3_id: number | null;
+  slug: string;
+  name: string;
+  rank: number | null;
+  rank_diff: number | null;
+  six_month_earned: number | null;
+  est_date: string | null;
+  country_code: string | null;
+  region_name: string | null;
+  socials: Bo3TeamSocialLinks;
+  achievements: Bo3TeamAchievement[];
+  players: Bo3PlayerProfile[];
+}
+
+const BO3_ISR_REVALIDATE_SECONDS = 3_600; // 1 hour ISR cache for team/player metadata
+
+async function fetchBo3JsonObject(
+  path: string,
+  revalidateSeconds?: number,
+): Promise<UnknownRecord | null> {
   const controller = new AbortController();
   const timeoutHandle = setTimeout(() => controller.abort(), BO3_TIMEOUT_MS);
 
   try {
-    const response = await fetch(`${BO3_API_BASE}${path}`, {
+    const fetchOptions: RequestInit & { next?: { revalidate: number } } = {
       headers: {
         "User-Agent": BO3_USER_AGENT,
         Accept: "application/json, text/plain, */*",
@@ -743,9 +797,16 @@ async function fetchBo3JsonObject(path: string): Promise<UnknownRecord | null> {
         Origin: "https://bo3.gg",
         Referer: "https://bo3.gg/",
       },
-      cache: "no-store",
       signal: controller.signal,
-    });
+    };
+
+    if (typeof revalidateSeconds === "number" && revalidateSeconds > 0) {
+      fetchOptions.next = { revalidate: revalidateSeconds };
+    } else {
+      fetchOptions.cache = "no-store";
+    }
+
+    const response = await fetch(`${BO3_API_BASE}${path}`, fetchOptions);
 
     if (!response.ok) {
       return null;
@@ -811,6 +872,47 @@ function parseBo3PlayerRecord(rec: UnknownRecord): Bo3PlayerProfile | null {
 
   const statusNum = asNumber(rec.status);
   const isCoach = Boolean(rec.is_coach) || rec.role === "coach";
+  const countryRec = asRecord(rec.country);
+  const rawCountryCode = asString(countryRec?.code);
+  const countryCode =
+    rawCountryCode && /^[A-Za-z]{2}$/.test(rawCountryCode)
+      ? rawCountryCode.toUpperCase()
+      : null;
+
+  const rawRating = asNumber(rec.six_month_avg_rating);
+  const sixMonthAvgRating =
+    rawRating !== null && rawRating > 0 && rawRating <= 10
+      ? Math.round(rawRating * 100) / 100
+      : null;
+
+  const rawPrize = asNumber(rec.total_prize);
+  const totalPrize =
+    rawPrize !== null && rawPrize >= 0 ? Math.round(rawPrize) : null;
+
+  let joinedTeamAt = asString(rec.joined_team_at);
+  if (!joinedTeamAt) {
+    const currentTeamId = asNumber(rec.team_id);
+    const transfers = asArray(rec.transfers);
+    let latestJoinDate: string | null = null;
+    for (const tr of transfers) {
+      const trRec = asRecord(tr);
+      if (!trRec) continue;
+      const toId = asNumber(trRec.team_to_id);
+      const actionType = asNumber(trRec.action_type);
+      const actionDate = asString(trRec.action_date);
+      if (
+        actionDate &&
+        currentTeamId !== null &&
+        toId === currentTeamId &&
+        (actionType === null || actionType === 1)
+      ) {
+        if (!latestJoinDate || actionDate > latestJoinDate) {
+          latestJoinDate = actionDate;
+        }
+      }
+    }
+    joinedTeamAt = latestJoinDate;
+  }
 
   return {
     bo3_id: asNumber(rec.id),
@@ -823,7 +925,291 @@ function parseBo3PlayerRecord(rec: UnknownRecord): Bo3PlayerProfile | null {
     image_url: imageUrl,
     is_coach: isCoach,
     active: statusNum === null ? true : statusNum === 1,
+    country_code: countryCode,
+    six_month_avg_rating: sixMonthAvgRating,
+    total_prize: totalPrize,
+    joined_team_at: joinedTeamAt,
   };
+}
+
+function normalizeSocialUrl(
+  raw: string | null,
+  platform: "twitter" | "youtube" | "twitch" | "instagram" | "website",
+): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      return parsed.toString();
+    } catch {
+      return null;
+    }
+  }
+
+  const handle = trimmed.replace(/^@+/, "");
+  if (!handle || /\s/.test(handle)) return null;
+
+  switch (platform) {
+    case "twitter":
+      return `https://x.com/${encodeURIComponent(handle)}`;
+    case "twitch":
+      return `https://www.twitch.tv/${encodeURIComponent(handle)}`;
+    case "instagram":
+      return `https://www.instagram.com/${encodeURIComponent(handle)}`;
+    case "youtube":
+      return `https://www.youtube.com/@${encodeURIComponent(handle)}`;
+    case "website":
+      return `https://${handle}`;
+  }
+}
+
+function parseBo3Achievements(raw: unknown): Bo3TeamAchievement[] {
+  const list = asArray(raw);
+  const parsed: Bo3TeamAchievement[] = [];
+  const seen = new Set<string>();
+
+  for (const item of list) {
+    const rec = asRecord(item);
+    if (!rec) continue;
+    const tourRec = asRecord(rec.tournament);
+    const tournamentName =
+      asString(tourRec?.name) ?? asString(rec.tournament_name);
+    if (!tournamentName) continue;
+
+    const title = asString(rec.title) ?? "winner";
+    const date = asString(rec.date);
+    const id = String(rec.id ?? `${tournamentName}-${date ?? title}`);
+    if (seen.has(id)) continue;
+    seen.add(id);
+
+    const prizeVal = asNumber(tourRec?.prize) ?? asNumber(rec.prize);
+
+    parsed.push({
+      id,
+      date,
+      title,
+      tournament_name: tournamentName,
+      tier: asString(tourRec?.tier)?.toLowerCase() ?? null,
+      prize: prizeVal !== null && prizeVal > 0 ? Math.round(prizeVal) : null,
+    });
+  }
+
+  // Sort newest first, then higher tier (s > a > b)
+  const tierWeight = (tier: string | null): number => {
+    if (tier === "s") return 0;
+    if (tier === "a") return 1;
+    if (tier === "b") return 2;
+    return 3;
+  };
+
+  return parsed.sort((a, b) => {
+    const dateA = a.date ?? "";
+    const dateB = b.date ?? "";
+    if (dateA !== dateB) return dateB.localeCompare(dateA);
+    return tierWeight(a.tier) - tierWeight(b.tier);
+  });
+}
+
+/**
+ * Fetches top CS2 team World Rankings from BO3.gg in a single ISR-cached request (1h).
+ * Never throws: returns [] on timeout or network failure.
+ */
+export async function fetchBo3TeamRankings(
+  limit = 100,
+): Promise<Bo3TeamRankingEntry[]> {
+  if (!isBo3EnrichmentEnabled()) {
+    return [];
+  }
+
+  try {
+    const safeLimit = Math.max(10, Math.min(100, Math.trunc(limit)));
+    const data = await fetchBo3JsonObject(
+      `/teams?page[offset]=0&page[limit]=${safeLimit}&sort=rank&filter[teams.discipline_id][eq]=1`,
+      BO3_ISR_REVALIDATE_SECONDS,
+    );
+    if (!data) return [];
+
+    const rawList = asArray(data.results);
+    const entries: Bo3TeamRankingEntry[] = [];
+
+    for (const item of rawList) {
+      const rec = asRecord(item);
+      if (!rec) continue;
+      const id = asNumber(rec.id);
+      const slug = asString(rec.slug);
+      const name = asString(rec.name);
+      if (id === null || !slug || !name) continue;
+
+      const rank = asNumber(rec.rank);
+      const rankDiff = asNumber(rec.rank_diff);
+      const earned = asNumber(rec.six_month_earned);
+      const countryRec = asRecord(rec.country);
+      const regionRec = asRecord(countryRec?.region);
+      const rawCode = asString(countryRec?.code);
+
+      entries.push({
+        bo3_id: Math.trunc(id),
+        slug,
+        name,
+        acronym: asString(rec.acronym),
+        rank: rank !== null && rank > 0 ? Math.trunc(rank) : null,
+        rank_diff:
+          rankDiff !== null && Number.isFinite(rankDiff)
+            ? Math.trunc(rankDiff)
+            : null,
+        six_month_earned:
+          earned !== null && earned >= 0 ? Math.round(earned) : null,
+        country_code:
+          rawCode && /^[A-Za-z]{2}$/.test(rawCode)
+            ? rawCode.toUpperCase()
+            : null,
+        region_name: asString(regionRec?.name),
+        image_url: asString(rec.image_url),
+      });
+    }
+
+    return entries;
+  } catch (err) {
+    console.warn("[bo3] Failed fetching BO3 team rankings:", err);
+    return [];
+  }
+}
+
+/**
+ * Matches a local/Supabase team against a cached BO3.gg rankings list.
+ */
+export function matchTeamToBo3Ranking(
+  team: { name: string; acronym?: string | null; slug?: string | null },
+  rankings: readonly Bo3TeamRankingEntry[],
+): Bo3TeamRankingEntry | null {
+  if (rankings.length === 0) return null;
+
+  const teamTokens = buildTeamTokens(team.name, team.acronym ?? null);
+  const slugClean = team.slug
+    ? normalizeTeamToken(
+        team.slug.replace(/-(cs-go|csgo|cs2|counter-strike)$/i, ""),
+      )
+    : "";
+  if (slugClean.length >= 2) teamTokens.add(slugClean);
+
+  let best: Bo3TeamRankingEntry | null = null;
+  for (const entry of rankings) {
+    const entryTokens = buildTeamTokens(entry.name, entry.acronym);
+    const entrySlugClean = normalizeTeamToken(
+      entry.slug.replace(/-(cs-go|csgo|cs2|counter-strike)$/i, ""),
+    );
+    if (entrySlugClean.length >= 2) entryTokens.add(entrySlugClean);
+
+    let matched = false;
+    for (const token of teamTokens) {
+      if (entryTokens.has(token)) {
+        matched = true;
+        break;
+      }
+    }
+    if (!matched) continue;
+
+    if (
+      !best ||
+      (entry.rank !== null && (best.rank === null || entry.rank < best.rank))
+    ) {
+      best = entry;
+    }
+  }
+
+  return best;
+}
+
+/**
+ * Fetches full CS2 team profile (world rank, rank diff, 6-month earnings, achievements,
+ * socials, and enriched roster + coach) from BO3.gg with 1-hour ISR caching.
+ */
+export async function fetchBo3TeamDetailedProfile(
+  team: {
+    name: string;
+    slug?: string | null;
+    acronym?: string | null;
+  },
+  preferredBo3Slug?: string | null,
+): Promise<Bo3TeamDetailedProfile | null> {
+  if (!isBo3EnrichmentEnabled()) {
+    return null;
+  }
+
+  try {
+    const slugs: string[] = [];
+    if (preferredBo3Slug && preferredBo3Slug.trim().length >= 2) {
+      slugs.push(preferredBo3Slug.trim());
+    }
+    for (const candidate of buildBo3TeamSlugCandidates(team)) {
+      if (!slugs.includes(candidate)) slugs.push(candidate);
+      const withCs2 = `${candidate}-cs2`;
+      if (!slugs.includes(withCs2)) slugs.push(withCs2);
+    }
+
+    for (const slug of slugs.slice(0, 5)) {
+      const data = await fetchBo3JsonObject(
+        `/teams/${encodeURIComponent(slug)}`,
+        BO3_ISR_REVALIDATE_SECONDS,
+      );
+      if (!data) continue;
+
+      const disciplineId = asNumber(data.discipline_id);
+      if (disciplineId !== null && disciplineId !== 1) continue;
+
+      const countryRec = asRecord(data.country);
+      const regionRec = asRecord(countryRec?.region);
+      const rawCode = asString(countryRec?.code);
+      const rank = asNumber(data.rank);
+      const rankDiff = asNumber(data.rank_diff);
+      const earned = asNumber(data.six_month_earned);
+
+      const players = asArray(data.players)
+        .map((entry) => asRecord(entry))
+        .filter((rec): rec is UnknownRecord => rec !== null)
+        .map(parseBo3PlayerRecord)
+        .filter((p): p is Bo3PlayerProfile => p !== null);
+
+      return {
+        bo3_id: asNumber(data.id),
+        slug: asString(data.slug) ?? slug,
+        name: asString(data.name) ?? team.name,
+        rank: rank !== null && rank > 0 ? Math.trunc(rank) : null,
+        rank_diff:
+          rankDiff !== null && Number.isFinite(rankDiff)
+            ? Math.trunc(rankDiff)
+            : null,
+        six_month_earned:
+          earned !== null && earned >= 0 ? Math.round(earned) : null,
+        est_date: asString(data.est_date),
+        country_code:
+          rawCode && /^[A-Za-z]{2}$/.test(rawCode)
+            ? rawCode.toUpperCase()
+            : null,
+        region_name: asString(regionRec?.name),
+        socials: {
+          twitter: normalizeSocialUrl(asString(data.twitter), "twitter"),
+          youtube: normalizeSocialUrl(asString(data.youtube_url), "youtube"),
+          twitch: normalizeSocialUrl(asString(data.twitch_url), "twitch"),
+          instagram: normalizeSocialUrl(
+            asString(data.instagram_url),
+            "instagram",
+          ),
+          website: normalizeSocialUrl(asString(data.website_url), "website"),
+        },
+        achievements: parseBo3Achievements(data.achievements),
+        players,
+      };
+    }
+
+    return null;
+  } catch (err) {
+    console.warn("[bo3] Failed fetching BO3 detailed team profile:", err);
+    return null;
+  }
 }
 
 function buildBo3TeamSlugCandidates(team: {
@@ -875,7 +1261,10 @@ export async function fetchBo3TeamPlayers(team: {
   try {
     const slugs = buildBo3TeamSlugCandidates(team);
     for (const slug of slugs) {
-      const data = await fetchBo3JsonObject(`/teams/${encodeURIComponent(slug)}`);
+      const data = await fetchBo3JsonObject(
+        `/teams/${encodeURIComponent(slug)}`,
+        BO3_ISR_REVALIDATE_SECONDS,
+      );
       if (!data) continue;
 
       const disciplineId = asNumber(data.discipline_id);
@@ -927,6 +1316,7 @@ export async function fetchBo3PlayerProfile(
     for (const slug of candidates) {
       const data = await fetchBo3JsonObject(
         `/players/${encodeURIComponent(slug)}`,
+        BO3_ISR_REVALIDATE_SECONDS,
       );
       if (!data) continue;
       const profile = parseBo3PlayerRecord(data);
@@ -941,20 +1331,135 @@ export async function fetchBo3PlayerProfile(
   }
 }
 
-function mergePlayerWithBo3(
+export function mergePlayerWithBo3(
   player: NormalizedTeamPlayer,
   bo3: Bo3PlayerProfile,
 ): NormalizedTeamPlayer {
   const birthday = player.birthday ?? bo3.birthday;
   return {
     ...player,
+    slug: player.slug ?? bo3.slug,
     image_url: player.image_url ?? bo3.image_url,
     first_name: player.first_name ?? bo3.first_name,
     last_name: player.last_name ?? bo3.last_name,
+    nationality: player.nationality ?? bo3.country_code,
     birthday,
     age: player.age ?? deriveAgeFromBirthday(birthday),
-    role: player.role ?? bo3.role,
+    role: player.role ?? (bo3.is_coach ? "coach" : bo3.role),
+    is_coach: player.is_coach ?? bo3.is_coach,
+    six_month_avg_rating:
+      player.six_month_avg_rating ?? bo3.six_month_avg_rating,
+    joined_team_at: player.joined_team_at ?? bo3.joined_team_at,
+    total_prize: player.total_prize ?? bo3.total_prize,
   };
+}
+
+/**
+ * Merges a PandaScore/DB roster with a pre-fetched BO3.gg detailed team profile,
+ * attaching ratings, slugs, join dates, headshots, and coach card cleanly.
+ */
+export function mergeRosterWithBo3Profile(
+  players: NormalizedTeamPlayer[],
+  bo3Profile: Bo3TeamDetailedProfile | null,
+): NormalizedTeamPlayer[] {
+  const bo3Roster = bo3Profile?.players ?? [];
+  if (bo3Roster.length === 0) {
+    return players.map((p) => ({
+      ...p,
+      slug: p.slug ?? slugifyToken(p.name),
+    }));
+  }
+
+  // Case 1: No PandaScore players — use BO3 active players + coach
+  if (players.length === 0) {
+    const activePlayers = bo3Roster
+      .filter((p) => !p.is_coach)
+      .sort((a, b) => Number(b.active) - Number(a.active))
+      .slice(0, 5);
+    const activeCoaches = bo3Roster
+      .filter((p) => p.is_coach && p.active)
+      .slice(0, 1);
+
+    return [...activePlayers, ...activeCoaches].map((p) => ({
+      id: `bo3-${p.slug}`,
+      pandascore_id: null,
+      slug: p.slug,
+      name: p.nickname,
+      first_name: p.first_name,
+      last_name: p.last_name,
+      nationality: p.country_code,
+      age: deriveAgeFromBirthday(p.birthday),
+      birthday: p.birthday,
+      role: p.is_coach ? "coach" : p.role,
+      image_url: p.image_url,
+      active: p.active,
+      is_coach: p.is_coach,
+      six_month_avg_rating: p.six_month_avg_rating,
+      joined_team_at: p.joined_team_at,
+      total_prize: p.total_prize,
+    }));
+  }
+
+  const bo3ByKey = new Map<string, Bo3PlayerProfile>();
+  for (const bp of bo3Roster) {
+    const nickKey = normalizePlayerLookupKey(bp.nickname);
+    if (nickKey && !bo3ByKey.has(nickKey)) bo3ByKey.set(nickKey, bp);
+    const slugKey = normalizePlayerLookupKey(bp.slug);
+    if (slugKey && !bo3ByKey.has(slugKey)) bo3ByKey.set(slugKey, bp);
+    if (bp.first_name && bp.last_name) {
+      const nameKey = normalizePlayerLookupKey(`${bp.first_name}${bp.last_name}`);
+      if (nameKey && !bo3ByKey.has(nameKey)) bo3ByKey.set(nameKey, bp);
+    }
+  }
+
+  const merged = players.map((player) => {
+    const nickKey = normalizePlayerLookupKey(player.name);
+    const fullNameKey =
+      player.first_name && player.last_name
+        ? normalizePlayerLookupKey(`${player.first_name}${player.last_name}`)
+        : "";
+    const matched =
+      bo3ByKey.get(nickKey) ??
+      (fullNameKey ? bo3ByKey.get(fullNameKey) : undefined);
+
+    if (matched) {
+      return mergePlayerWithBo3(player, matched);
+    }
+    return {
+      ...player,
+      slug: player.slug ?? slugifyToken(player.name),
+    };
+  });
+
+  // Append active coach from BO3.gg if not already present in PandaScore roster
+  const hasCoach = merged.some(
+    (p) => p.is_coach || p.role?.toLowerCase() === "coach",
+  );
+  if (!hasCoach) {
+    const coach = bo3Roster.find((p) => p.is_coach && p.active);
+    if (coach) {
+      merged.push({
+        id: `bo3-${coach.slug}`,
+        pandascore_id: null,
+        slug: coach.slug,
+        name: coach.nickname,
+        first_name: coach.first_name,
+        last_name: coach.last_name,
+        nationality: coach.country_code,
+        age: deriveAgeFromBirthday(coach.birthday),
+        birthday: coach.birthday,
+        role: "coach",
+        image_url: coach.image_url,
+        active: coach.active,
+        is_coach: true,
+        six_month_avg_rating: coach.six_month_avg_rating,
+        joined_team_at: coach.joined_team_at,
+        total_prize: coach.total_prize,
+      });
+    }
+  }
+
+  return merged;
 }
 
 /**

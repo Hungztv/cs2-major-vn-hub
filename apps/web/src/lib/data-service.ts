@@ -2,6 +2,12 @@ import { cache } from "react";
 import {
   enrichPlayersWithBo3Photos,
   fetchBo3PlayerProfile,
+  fetchBo3TeamDetailedProfile,
+  fetchBo3TeamRankings,
+  matchTeamToBo3Ranking,
+  mergeRosterWithBo3Profile,
+  type Bo3TeamAchievement,
+  type Bo3TeamSocialLinks,
 } from "@/lib/adapters/bo3";
 import {
   fetchPandaScorePlayerDetail,
@@ -1269,18 +1275,63 @@ export interface TeamRecentStats {
   recent_form: Array<"W" | "L">;
 }
 
+export interface TeamMapPoolEntry {
+  map_name: string;
+  played: number;
+  wins: number;
+  losses: number;
+  win_rate: number;
+  rounds_won: number;
+  rounds_lost: number;
+}
+
+export interface TeamProMeta {
+  bo3_slug: string | null;
+  rank: number | null;
+  rank_diff: number | null;
+  six_month_earned: number | null;
+  est_date: string | null;
+  region_name: string | null;
+  socials: Bo3TeamSocialLinks;
+  achievements: Bo3TeamAchievement[];
+}
+
 export interface TeamWithRoster {
   team: Team;
   players: NormalizedTeamPlayer[];
   matches: MatchWithRelations[];
   stats: TeamRecentStats;
+  map_pool: TeamMapPoolEntry[];
+  pro_meta: TeamProMeta;
   roster_source: "pandascore" | "cache" | "mock" | "unavailable";
+}
+
+export interface TeamDirectoryItem {
+  team: Team;
+  rank: number | null;
+  rank_diff: number | null;
+  six_month_earned: number | null;
+  region_label: string;
+  tournament_ids: string[];
+  recent_form: Array<"W" | "L">;
+  matches_played: number;
+  wins: number;
+  losses: number;
+  has_live_match: boolean;
+}
+
+export interface TeamDirectoryDataset {
+  teams: TeamDirectoryItem[];
+  tournaments: Array<{ id: string; name: string; short_name: string }>;
+  regions: string[];
+  source: "supabase" | "cache" | "mock";
 }
 
 interface CachedTeamRosterPayload {
   players: NormalizedTeamPlayer[];
   logo_url: string | null;
   country_code: string | null;
+  pro_meta?: TeamProMeta | null;
 }
 
 const TEAM_ROSTER_TTL_SECONDS = 86_400; // 24 hours
@@ -1288,7 +1339,7 @@ const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function getTeamRosterCacheKey(identifier: string): string {
-  return `cs2:team:roster:v2:${identifier}`;
+  return `cs2:team:roster:v3:${identifier}`;
 }
 
 function getPlayerDetailCacheKey(playerId: string): string {
@@ -1442,9 +1493,327 @@ function computeTeamStats(
   };
 }
 
+const EMPTY_SOCIALS: Bo3TeamSocialLinks = {
+  twitter: null,
+  youtube: null,
+  twitch: null,
+  instagram: null,
+  website: null,
+};
+
+const EMPTY_PRO_META: TeamProMeta = {
+  bo3_slug: null,
+  rank: null,
+  rank_diff: null,
+  six_month_earned: null,
+  est_date: null,
+  region_name: null,
+  socials: EMPTY_SOCIALS,
+  achievements: [],
+};
+
+const COUNTRY_TO_REGION: Readonly<Record<string, string>> = {
+  // Europe
+  DK: "Châu Âu",
+  SE: "Châu Âu",
+  FR: "Châu Âu",
+  DE: "Châu Âu",
+  PL: "Châu Âu",
+  FI: "Châu Âu",
+  NO: "Châu Âu",
+  NL: "Châu Âu",
+  BE: "Châu Âu",
+  GB: "Châu Âu",
+  ES: "Châu Âu",
+  PT: "Châu Âu",
+  CZ: "Châu Âu",
+  SK: "Châu Âu",
+  HU: "Châu Âu",
+  RO: "Châu Âu",
+  BG: "Châu Âu",
+  RS: "Châu Âu",
+  HR: "Châu Âu",
+  BA: "Châu Âu",
+  SI: "Châu Âu",
+  EE: "Châu Âu",
+  LV: "Châu Âu",
+  LT: "Châu Âu",
+  AT: "Châu Âu",
+  CH: "Châu Âu",
+  IT: "Châu Âu",
+  TR: "Châu Âu",
+  IL: "Châu Âu",
+  EU: "Châu Âu",
+  // CIS / Eastern Europe
+  RU: "CIS",
+  UA: "CIS",
+  BY: "CIS",
+  KZ: "CIS",
+  UZ: "CIS",
+  // North America
+  US: "Bắc Mỹ",
+  CA: "Bắc Mỹ",
+  MX: "Bắc Mỹ",
+  // South America
+  BR: "Nam Mỹ",
+  AR: "Nam Mỹ",
+  CL: "Nam Mỹ",
+  UY: "Nam Mỹ",
+  PE: "Nam Mỹ",
+  // Asia & Middle East
+  MN: "Châu Á",
+  CN: "Châu Á",
+  VN: "Châu Á",
+  KR: "Châu Á",
+  JP: "Châu Á",
+  SG: "Châu Á",
+  MY: "Châu Á",
+  ID: "Châu Á",
+  TH: "Châu Á",
+  PH: "Châu Á",
+  IN: "Châu Á",
+  SA: "Trung Đông",
+  AE: "Trung Đông",
+  JO: "Trung Đông",
+  // Oceania
+  AU: "Châu Đại Dương",
+  NZ: "Châu Đại Dương",
+};
+
+function resolveTeamRegionLabel(
+  teamRegion: string | null | undefined,
+  bo3Region: string | null | undefined,
+  countryCode: string | null | undefined,
+): string {
+  const raw = (bo3Region ?? teamRegion ?? "").trim().toLowerCase();
+  if (raw) {
+    if (raw.includes("cis")) return "CIS";
+    if (raw.includes("eu") || raw.includes("europe")) return "Châu Âu";
+    if (raw.includes("na") || raw.includes("north america")) return "Bắc Mỹ";
+    if (raw.includes("sa") || raw.includes("south america") || raw.includes("latam")) {
+      return "Nam Mỹ";
+    }
+    if (raw.includes("asia")) return "Châu Á";
+    if (raw.includes("oce") || raw.includes("australia")) return "Châu Đại Dương";
+    if (raw.includes("mena") || raw.includes("middle east")) return "Trung Đông";
+  }
+
+  if (countryCode) {
+    const mapped = COUNTRY_TO_REGION[countryCode.trim().toUpperCase()];
+    if (mapped) return mapped;
+  }
+
+  return "Quốc tế";
+}
+
+function normalizeDisplayMapName(raw: string): string {
+  const cleaned = raw.trim().replace(/^de_/i, "");
+  if (!cleaned) return "Unknown";
+  const lower = cleaned.toLowerCase();
+  if (lower === "dust2" || lower === "dust 2" || lower === "dust_2") {
+    return "Dust2";
+  }
+  return cleaned
+    .split(/[_\s-]+/)
+    .filter(Boolean)
+    .map((part) => (part[0] ?? "").toUpperCase() + part.slice(1).toLowerCase())
+    .join(" ");
+}
+
+function computeTeamMapPool(
+  teamId: string,
+  teamMatches: MatchWithRelations[],
+): TeamMapPoolEntry[] {
+  const acc = new Map<
+    string,
+    {
+      map_name: string;
+      played: number;
+      wins: number;
+      losses: number;
+      rounds_won: number;
+      rounds_lost: number;
+    }
+  >();
+
+  for (const m of teamMatches) {
+    if (m.status === "canceled" || m.map_scores.length === 0) continue;
+    const isTeamA = m.team_a_id === teamId;
+    if (!isTeamA && m.team_b_id !== teamId) continue;
+
+    for (const map of m.map_scores) {
+      if (map.status !== "finished") continue;
+      const teamRounds = isTeamA ? map.team_a_rounds : map.team_b_rounds;
+      const oppRounds = isTeamA ? map.team_b_rounds : map.team_a_rounds;
+      if (teamRounds === 0 && oppRounds === 0) continue;
+
+      const mapName = normalizeDisplayMapName(map.map_name);
+      const key = mapName.toLowerCase();
+      const entry = acc.get(key) ?? {
+        map_name: mapName,
+        played: 0,
+        wins: 0,
+        losses: 0,
+        rounds_won: 0,
+        rounds_lost: 0,
+      };
+
+      entry.played += 1;
+      if (teamRounds > oppRounds) entry.wins += 1;
+      else if (oppRounds > teamRounds) entry.losses += 1;
+      entry.rounds_won += Math.max(0, teamRounds);
+      entry.rounds_lost += Math.max(0, oppRounds);
+      acc.set(key, entry);
+    }
+  }
+
+  return Array.from(acc.values())
+    .map((entry) => ({
+      ...entry,
+      win_rate:
+        entry.played > 0 ? Math.round((entry.wins / entry.played) * 100) : 0,
+    }))
+    .sort((a, b) => {
+      if (b.played !== a.played) return b.played - a.played;
+      if (b.win_rate !== a.win_rate) return b.win_rate - a.win_rate;
+      return a.map_name.localeCompare(b.map_name);
+    });
+}
+
 /**
- * Fetches team profile, 5-player roster (cached 24h via Redis + PandaScore API),
- * recent matches from DB/cache, and W-L statistics with graceful fallback for mock data.
+ * Fetches the full CS2 Teams Directory enriched with BO3.gg World Rankings (1h ISR),
+ * recent 5-match form, region classification, and tournament filters.
+ */
+export const getAllTeamsDirectory = cache(
+  async (): Promise<TeamDirectoryDataset> => {
+    const [dataset, bo3Rankings] = await Promise.all([
+      getMatches(),
+      fetchBo3TeamRankings(100),
+    ]);
+
+    const teamMap = new Map<string, Team>();
+    const matchesByTeamId = new Map<string, MatchWithRelations[]>();
+    const tournamentIdsByTeamId = new Map<string, Set<string>>();
+    const tournamentMap = new Map<
+      string,
+      { id: string; name: string; short_name: string }
+    >();
+
+    // Collect all teams & matches from hydrated dataset
+    for (const m of dataset.matches) {
+      if (!tournamentMap.has(m.tournament.id)) {
+        tournamentMap.set(m.tournament.id, {
+          id: m.tournament.id,
+          name: m.tournament.name,
+          short_name: m.tournament.short_name || m.tournament.name,
+        });
+      }
+
+      const attachTeam = (team: Team | null) => {
+        if (!team) return;
+        if (!teamMap.has(team.id)) {
+          teamMap.set(team.id, team);
+        }
+        const mList = matchesByTeamId.get(team.id) ?? [];
+        mList.push(m);
+        matchesByTeamId.set(team.id, mList);
+
+        const tSet = tournamentIdsByTeamId.get(team.id) ?? new Set<string>();
+        tSet.add(m.tournament.id);
+        tournamentIdsByTeamId.set(team.id, tSet);
+      };
+
+      attachTeam(m.team_a);
+      attachTeam(m.team_b);
+    }
+
+    // Also pull any additional teams from Supabase teams table
+    if (dataset.source !== "mock" && isSupabaseConfigured()) {
+      const supabase = getSupabasePublicClient();
+      if (supabase) {
+        try {
+          const { data } = await supabase
+            .from("teams")
+            .select(TEAM_COLUMNS)
+            .limit(250);
+          for (const row of (data ?? []) as Team[]) {
+            if (!teamMap.has(row.id)) {
+              teamMap.set(row.id, row);
+            }
+          }
+        } catch (err) {
+          console.warn("[data-service] Teams directory extra lookup skipped:", err);
+        }
+      }
+    }
+
+    const items: TeamDirectoryItem[] = [];
+    const regionSet = new Set<string>();
+
+    for (const team of teamMap.values()) {
+      const teamMatches = matchesByTeamId.get(team.id) ?? [];
+      const stats = computeTeamStats(team.id, teamMatches);
+      const bo3Rank = matchTeamToBo3Ranking(team, bo3Rankings);
+      const countryCode = team.country_code ?? bo3Rank?.country_code ?? null;
+      const regionLabel = resolveTeamRegionLabel(
+        team.region,
+        bo3Rank?.region_name,
+        countryCode,
+      );
+      regionSet.add(regionLabel);
+
+      const enrichedTeam: Team = {
+        ...team,
+        country_code: countryCode,
+        logo_url: team.logo_url ?? bo3Rank?.image_url ?? null,
+      };
+
+      items.push({
+        team: enrichedTeam,
+        rank: bo3Rank?.rank ?? null,
+        rank_diff: bo3Rank?.rank_diff ?? null,
+        six_month_earned: bo3Rank?.six_month_earned ?? null,
+        region_label: regionLabel,
+        tournament_ids: Array.from(tournamentIdsByTeamId.get(team.id) ?? []),
+        recent_form: stats.recent_form,
+        matches_played: stats.matches_played,
+        wins: stats.wins,
+        losses: stats.losses,
+        has_live_match: teamMatches.some((m) => m.status === "live"),
+      });
+    }
+
+    // Sort by World Rank ascending (#1, #2, #3...), then unranked by match count & name
+    items.sort((a, b) => {
+      if (a.rank !== null && b.rank !== null && a.rank !== b.rank) {
+        return a.rank - b.rank;
+      }
+      if (a.rank !== null && b.rank === null) return -1;
+      if (a.rank === null && b.rank !== null) return 1;
+      if (b.matches_played !== a.matches_played) {
+        return b.matches_played - a.matches_played;
+      }
+      return a.team.name.localeCompare(b.team.name);
+    });
+
+    const regions = Array.from(regionSet).sort((a, b) => {
+      if (a === "Quốc tế") return 1;
+      if (b === "Quốc tế") return -1;
+      return a.localeCompare(b, "vi");
+    });
+
+    return {
+      teams: items,
+      tournaments: Array.from(tournamentMap.values()),
+      regions,
+      source: dataset.source,
+    };
+  },
+);
+
+/**
+ * Fetches team profile, 5-player roster + coach (cached via ISR 1h / Redis 24h),
+ * BO3.gg World Rank / earnings / achievements / socials, Map Pool winrates, and matches.
  */
 export const getTeamWithRoster = cache(
   async (teamId: string): Promise<TeamWithRoster | null> => {
@@ -1534,18 +1903,21 @@ export const getTeamWithRoster = cache(
       });
 
     const stats = computeTeamStats(team.id, teamMatches);
+    const mapPool = computeTeamMapPool(team.id, teamMatches);
 
-    // 5. Fetch roster with 24-hour Redis cache (PandaScore + BO3.gg headshot enrichment)
+    // 5. Fetch roster + BO3.gg detailed profile (World Rank, earnings, achievements, socials, coach)
     let players: NormalizedTeamPlayer[] = [];
     let rosterSource: TeamWithRoster["roster_source"] = "unavailable";
     let enrichedTeam: Team = team;
+    let proMeta: TeamProMeta = EMPTY_PRO_META;
 
     const externalId = team.pandascore_id ? String(team.pandascore_id) : null;
     const cacheKey = getTeamRosterCacheKey(externalId ?? team.slug ?? team.id);
     const cachedRoster = await cacheGet<CachedTeamRosterPayload>(cacheKey);
 
-    if (cachedRoster && cachedRoster.players.length > 0) {
+    if (cachedRoster && cachedRoster.players.length > 0 && cachedRoster.pro_meta) {
       players = cachedRoster.players;
+      proMeta = cachedRoster.pro_meta;
       rosterSource = "cache";
       enrichedTeam = {
         ...team,
@@ -1553,36 +1925,96 @@ export const getTeamWithRoster = cache(
         country_code: team.country_code ?? cachedRoster.country_code,
       };
     } else {
-      if (externalId) {
-        try {
-          const fetched = await fetchPandaScoreTeamRoster(externalId);
-          if (fetched) {
-            players = fetched.players;
-            rosterSource = "pandascore";
-            enrichedTeam = {
-              ...team,
-              logo_url: team.logo_url ?? fetched.logo_url,
-              country_code: team.country_code ?? fetched.country_code,
-            };
-          }
-        } catch (err) {
-          console.warn(
-            `[data-service] PandaScore roster fetch failed for team ${externalId}:`,
-            err,
-          );
-        }
+      const [pandaRoster, bo3Rankings] = await Promise.all([
+        externalId
+          ? fetchPandaScoreTeamRoster(externalId).catch((err) => {
+              console.warn(
+                `[data-service] PandaScore roster fetch failed for team ${externalId}:`,
+                err,
+              );
+              return null;
+            })
+          : Promise.resolve(null),
+        fetchBo3TeamRankings(100),
+      ]);
+
+      if (pandaRoster) {
+        players = pandaRoster.players;
+        rosterSource = "pandascore";
+        enrichedTeam = {
+          ...team,
+          logo_url: team.logo_url ?? pandaRoster.logo_url,
+          country_code: team.country_code ?? pandaRoster.country_code,
+        };
       }
 
-      // Enrich missing player photos (or empty roster) from public BO3.gg API
-      const withBo3Photos = await enrichPlayersWithBo3Photos(
+      const matchedRanking = matchTeamToBo3Ranking(enrichedTeam, bo3Rankings);
+      const bo3Profile = await fetchBo3TeamDetailedProfile(
         enrichedTeam,
-        players,
+        matchedRanking?.slug ?? null,
       );
-      if (withBo3Photos.length > 0) {
-        players = withBo3Photos;
-        if (rosterSource === "unavailable") {
-          rosterSource = "pandascore";
-        }
+
+      if (bo3Profile) {
+        proMeta = {
+          bo3_slug: bo3Profile.slug,
+          rank: bo3Profile.rank ?? matchedRanking?.rank ?? null,
+          rank_diff: bo3Profile.rank_diff ?? matchedRanking?.rank_diff ?? null,
+          six_month_earned:
+            bo3Profile.six_month_earned ??
+            matchedRanking?.six_month_earned ??
+            null,
+          est_date: bo3Profile.est_date,
+          region_name: resolveTeamRegionLabel(
+            enrichedTeam.region,
+            bo3Profile.region_name ?? matchedRanking?.region_name,
+            enrichedTeam.country_code ??
+              bo3Profile.country_code ??
+              matchedRanking?.country_code,
+          ),
+          socials: bo3Profile.socials,
+          achievements: bo3Profile.achievements,
+        };
+        enrichedTeam = {
+          ...enrichedTeam,
+          country_code:
+            enrichedTeam.country_code ??
+            bo3Profile.country_code ??
+            matchedRanking?.country_code ??
+            null,
+        };
+      } else if (matchedRanking) {
+        proMeta = {
+          ...EMPTY_PRO_META,
+          bo3_slug: matchedRanking.slug,
+          rank: matchedRanking.rank,
+          rank_diff: matchedRanking.rank_diff,
+          six_month_earned: matchedRanking.six_month_earned,
+          region_name: resolveTeamRegionLabel(
+            enrichedTeam.region,
+            matchedRanking.region_name,
+            enrichedTeam.country_code ?? matchedRanking.country_code,
+          ),
+        };
+      } else {
+        proMeta = {
+          ...EMPTY_PRO_META,
+          region_name: resolveTeamRegionLabel(
+            enrichedTeam.region,
+            null,
+            enrichedTeam.country_code,
+          ),
+        };
+      }
+
+      // Merge BO3 ratings, slugs, join dates, headshots, and coach into roster
+      players = mergeRosterWithBo3Profile(players, bo3Profile);
+      if (players.length > 0 && rosterSource === "unavailable") {
+        rosterSource = "pandascore";
+      }
+
+      // Enrich any remaining missing headshots from BO3.gg player endpoint
+      if (players.some((p) => !p.image_url)) {
+        players = await enrichPlayersWithBo3Photos(enrichedTeam, players);
       }
 
       // Graceful mock roster fallback if neither PandaScore nor BO3.gg returned players
@@ -1594,13 +2026,14 @@ export const getTeamWithRoster = cache(
         }
       }
 
-      if (players.length > 0) {
+      if (players.length > 0 || proMeta.rank !== null) {
         await cacheSet<CachedTeamRosterPayload>(
           cacheKey,
           {
             players,
             logo_url: enrichedTeam.logo_url,
             country_code: enrichedTeam.country_code,
+            pro_meta: proMeta,
           },
           TEAM_ROSTER_TTL_SECONDS,
         );
@@ -1612,6 +2045,8 @@ export const getTeamWithRoster = cache(
       players,
       matches: teamMatches,
       stats,
+      map_pool: mapPool,
+      pro_meta: proMeta,
       roster_source: rosterSource,
     };
   },
