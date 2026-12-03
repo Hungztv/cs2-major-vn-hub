@@ -178,6 +178,9 @@ function hydrateMatches(
   }
 
   const sortedFallback = sortStreams(fallbackStreams);
+  const liveVnFallbackStreams = sortedFallback.filter(
+    (s) => s.caster.language === "vi" && s.status === "live",
+  );
   for (const [matchId, list] of streamsByMatch.entries()) {
     streamsByMatch.set(matchId, sortStreams(list));
   }
@@ -191,6 +194,35 @@ function hydrateMatches(
     const tournament =
       tournamentById.get(rawMatch.tournament_id) ?? primaryTournament;
     const matchStreams = streamsByMatch.get(rawMatch.id);
+    let combinedStreams: StreamWithCaster[];
+
+    if (matchStreams && matchStreams.length > 0) {
+      // Also merge any currently-LIVE tournament-wide Vietnamese co-streams (e.g. BLV Hữu Nghĩa, Bomman)
+      // into active/live matches so viewers always see Vietnamese commentary options.
+      if (
+        (rawMatch.status === "live" || rawMatch.status === "scheduled") &&
+        liveVnFallbackStreams.length > 0
+      ) {
+        const existingCasterIds = new Set(matchStreams.map((s) => s.caster_id));
+        const existingExtIds = new Set(
+          matchStreams.map((s) => `${s.platform}:${s.external_stream_id}`),
+        );
+        const extraVn = liveVnFallbackStreams.filter(
+          (s) =>
+            !existingCasterIds.has(s.caster_id) &&
+            !existingExtIds.has(`${s.platform}:${s.external_stream_id}`),
+        );
+        combinedStreams =
+          extraVn.length > 0
+            ? sortStreams([...matchStreams, ...extraVn])
+            : matchStreams;
+      } else {
+        combinedStreams = matchStreams;
+      }
+    } else {
+      combinedStreams = sortedFallback;
+    }
+
     hydratedMatches.push({
       ...rawMatch,
       map_scores: normalizeMapScores(rawMatch.map_scores),
@@ -201,8 +233,7 @@ function hydrateMatches(
       team_b: rawMatch.team_b_id
         ? (teamById.get(rawMatch.team_b_id) ?? null)
         : null,
-      streams:
-        matchStreams && matchStreams.length > 0 ? matchStreams : sortedFallback,
+      streams: combinedStreams,
     });
   }
 

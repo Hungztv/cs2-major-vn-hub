@@ -18,6 +18,10 @@ import {
   type YouTubeHighlightVideo,
 } from "@/lib/adapters/youtube-rss";
 import { verifyCronAuthorization } from "@/lib/cron-auth";
+import {
+  syncYouTubeRssLiveStreams,
+  type YouTubeRssLiveSyncSummary,
+} from "@/lib/live-sync";
 import { CACHE_KEYS, cacheDelete } from "@/lib/redis";
 import {
   getSupabaseAdminClient,
@@ -652,7 +656,25 @@ async function handleSyncMatches(request: Request): Promise<NextResponse> {
       }
     }
 
-    // 6. Sync & Persist YouTube Highlights for finished matches (graceful: never fails match sync)
+    // 6. Sync YouTube RSS Live Streams (PGL, ESL, BLAST, 500Bros — zero API key!)
+    let youtubeLiveSummary: YouTubeRssLiveSyncSummary = {
+      fetched: 0,
+      matched: 0,
+      persisted: 0,
+    };
+    try {
+      youtubeLiveSummary = await syncYouTubeRssLiveStreams(
+        supabase,
+        invalidatedMatchIds,
+      );
+    } catch (ytLiveErr) {
+      console.warn(
+        "[cron/sync-matches] YouTube RSS live stream sync skipped:",
+        ytLiveErr,
+      );
+    }
+
+    // 7. Sync & Persist YouTube Highlights for finished matches (graceful: never fails match sync)
     let highlightSummary: HighlightSyncSummary = {
       fetched: 0,
       matched: 0,
@@ -670,7 +692,7 @@ async function handleSyncMatches(request: Request): Promise<NextResponse> {
       );
     }
 
-    // 7. Invalidate hot Redis cache & Next.js ISR Full Route Cache
+    // 8. Invalidate hot Redis cache & Next.js ISR Full Route Cache
     await cacheDelete(
       CACHE_KEYS.matchesAll,
       CACHE_KEYS.standings,
@@ -684,13 +706,14 @@ async function handleSyncMatches(request: Request): Promise<NextResponse> {
       ok: true,
       filter: bundle.filter,
       bo3Enrichment: bo3Summary,
+      youtubeLiveStreams: youtubeLiveSummary,
       highlights: highlightSummary,
       cleanedUp,
       synced: {
         tournaments: bundle.tournaments.length,
         teams: bundle.teams.length,
         matches: matchRows.length,
-        streams: syncedStreamsCount,
+        streams: syncedStreamsCount + youtubeLiveSummary.persisted,
         highlights: highlightSummary.persisted,
       },
       syncedAt: new Date().toISOString(),

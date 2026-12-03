@@ -749,7 +749,13 @@ export async function fetchAndNormalizePandaScoreMatches(
         .replace(/[^a-z0-9-_]/g, "-")
         .slice(0, 64);
 
-      if (!streamsMap.has(streamKey)) {
+      const streamRank = (s: StreamStatus): number =>
+        s === "live" ? 0 : s === "upcoming" ? 1 : 2;
+      const existingStream = streamsMap.get(streamKey);
+      if (
+        !existingStream ||
+        streamRank(streamStatus) < streamRank(existingStream.status)
+      ) {
         streamsMap.set(streamKey, {
           match_pandascore_id: m.id,
           caster_slug: casterSlug,

@@ -447,9 +447,18 @@ export function MatchCard({
                 <span className="font-sans text-text-muted">
                   {formatMapName(m.map_name)}
                 </span>
-                <span className="font-bold text-text-primary">
-                  {m.team_a_rounds}-{m.team_b_rounds}
-                </span>
+                {m.status === "live" &&
+                m.team_a_rounds === 0 &&
+                m.team_b_rounds === 0 ? (
+                  <span className="inline-flex items-center gap-1 font-bold text-status-live">
+                    <span className="animate-live-beacon h-1.5 w-1.5 rounded-full bg-status-live" />
+                    LIVE
+                  </span>
+                ) : (
+                  <span className="font-bold text-text-primary">
+                    {m.team_a_rounds}-{m.team_b_rounds}
+                  </span>
+                )}
               </span>
             ))}
           </div>

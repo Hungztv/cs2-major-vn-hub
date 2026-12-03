@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { scanTwitchCasters, type ScannedStream } from "@/lib/adapters/twitch";
 import { scanYouTubeCasters } from "@/lib/adapters/youtube";
 import { verifyCronAuthorization } from "@/lib/cron-auth";
+import { syncYouTubeRssLiveStreams } from "@/lib/live-sync";
 import { CACHE_KEYS, cacheDelete } from "@/lib/redis";
 import { matchStreamToMatch, type MatchCandidate } from "@/lib/stream-matcher";
 import {
@@ -31,17 +32,6 @@ async function handleSyncStreams(request: Request): Promise<NextResponse> {
   const twitchClientId = process.env.TWITCH_CLIENT_ID?.trim();
   const twitchClientSecret = process.env.TWITCH_CLIENT_SECRET?.trim();
   const youtubeApiKey = process.env.YOUTUBE_API_KEY?.trim();
-
-  if (!youtubeApiKey && !(twitchClientId && twitchClientSecret)) {
-    return NextResponse.json(
-      {
-        ok: false,
-        error:
-          "Neither YOUTUBE_API_KEY nor TWITCH_CLIENT_ID/TWITCH_CLIENT_SECRET is configured.",
-      },
-      { status: 500 },
-    );
-  }
 
   try {
     const supabase = getSupabaseAdminClient();
@@ -202,21 +192,31 @@ async function handleSyncStreams(request: Request): Promise<NextResponse> {
       }
     }
 
-    // 5. Invalidate Redis caches & Next.js ISR Full Route Cache
+    // 5. Always run zero-API-key YouTube RSS live stream scanner (PGL, ESL, BLAST, 500Bros)
+    const rssInvalidatedKeys: string[] = [];
+    const youtubeRss = await syncYouTubeRssLiveStreams(
+      supabase,
+      rssInvalidatedKeys,
+    );
+
+    // 6. Invalidate Redis caches & Next.js ISR Full Route Cache
     const keysToInvalidate = [
       CACHE_KEYS.matchesAll,
       ...Array.from(affectedMatchIds).map((id) => CACHE_KEYS.matchById(id)),
+      ...rssInvalidatedKeys,
     ];
-    await cacheDelete(...keysToInvalidate);
+    await cacheDelete(...Array.from(new Set(keysToInvalidate)));
     revalidatePath("/", "layout");
 
     return NextResponse.json({
       ok: true,
-      platformsScanned: scannedPlatforms,
+      platformsScanned: [...scannedPlatforms, "youtube-rss"],
       castersChecked: scannedCasterIds.length,
-      streamsUpserted: upsertRows.length,
-      streamsMatchedToMatch: upsertRows.filter((r) => r.match_id !== null)
-        .length,
+      streamsUpserted: upsertRows.length + youtubeRss.persisted,
+      streamsMatchedToMatch:
+        upsertRows.filter((r) => r.match_id !== null).length +
+        youtubeRss.matched,
+      youtubeRss,
       streamsMarkedEnded: markedEndedCount,
       syncedAt: nowIso,
     });

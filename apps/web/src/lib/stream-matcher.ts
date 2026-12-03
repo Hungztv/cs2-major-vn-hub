@@ -11,11 +11,11 @@ export interface StreamMatchResult {
   confidence: number;
 }
 
-/** Well-known CS2 team aliases commonly used by Vietnamese casters in titles. */
+/** Well-known CS2 team aliases commonly used by broadcasters & Vietnamese casters in titles. */
 const EXTRA_TEAM_ALIASES: Readonly<Record<string, readonly string[]>> = {
   navi: ["natus vincere", "na vi", "na'vi"],
   vit: ["vitality", "team vitality"],
-  ts: ["spirit", "team spirit"],
+  ts: ["spirit", "team spirit", "donk", "donk esports"],
   flc: ["falcons", "team falcons"],
   g2: ["g2 esports"],
   mouz: ["mousesports"],
@@ -24,11 +24,28 @@ const EXTRA_TEAM_ALIASES: Readonly<Record<string, readonly string[]>> = {
   faze: ["faze clan"],
   tl: ["liquid", "team liquid"],
   ef: ["eternal fire"],
-  mongolz: ["the mongolz", "mongolz"],
+  mongolz: ["the mongolz", "mongolz", "mglz"],
   heroic: ["heroic"],
   vp: ["virtus.pro", "virtus pro"],
-  col: ["complexity"],
-  gl: ["gamerlegion"],
+  col: ["complexity", "complexity gaming"],
+  gl: ["gamerlegion", "gamer legion"],
+  nemi: ["nemiga", "nemiga gaming"],
+  nem: ["nemiga", "nemiga gaming"],
+  "100t": ["100 thieves", "100thieves"],
+  fut: ["fut esports"],
+  bb: ["betboom", "betboom team", "bb team"],
+  nip: ["ninjas in pyjamas", "ninjas-in-pyjamas"],
+  aur: ["aurora", "aurora gaming"],
+  leg: ["legacy"],
+  "1win": ["1win", "1win team"],
+  pv: ["parivision", "pvision"],
+  b8: ["b8", "b8 esports"],
+  pain: ["pain", "pain gaming"],
+  mibr: ["mibr", "made in brazil"],
+  "3dmax": ["3dmax", "3d max"],
+  imp: ["imperial", "imperial esports"],
+  fq: ["flyquest", "fly quest"],
+  lvg: ["lynn vision", "lynn vision gaming"],
 };
 
 const CS2_CONTEXT_TOKENS = [
@@ -76,13 +93,17 @@ function collectTeamAliases(team: Team | null): string[] {
   if (normalizedName.length >= 2) aliases.add(normalizedName);
   if (normalizedSlug.length >= 2) aliases.add(normalizedSlug);
 
-  // Strip generic "team " prefix (e.g. "Team Vitality" -> "vitality")
-  if (normalizedName.startsWith("team ")) {
-    const shortName = normalizedName.slice(5).trim();
-    if (shortName.length >= 3) aliases.add(shortName);
-  }
+  // Strip generic prefixes/suffixes (e.g. "Team Vitality" -> "vitality", "Nemiga Gaming" -> "nemiga")
+  const strippedName = normalizedName
+    .replace(/^(team|the)\s+/, "")
+    .replace(/\s+(esports|gaming|clan|club|team)$/, "")
+    .trim();
+  if (strippedName.length >= 3) aliases.add(strippedName);
 
-  const extras = EXTRA_TEAM_ALIASES[normalizedAcronym];
+  const extras =
+    EXTRA_TEAM_ALIASES[normalizedAcronym] ??
+    EXTRA_TEAM_ALIASES[strippedName] ??
+    EXTRA_TEAM_ALIASES[normalizedName];
   if (extras) {
     for (const alias of extras) {
       const normalized = normalizeText(alias);

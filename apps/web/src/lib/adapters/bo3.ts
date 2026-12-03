@@ -695,17 +695,19 @@ export function enrichPandaScoreMatchesWithBo3(
       : matchedBo3.team2_score;
 
     const shouldUpdateSeriesScore =
-      match.team_a_score === 0 &&
-      match.team_b_score === 0 &&
-      (bo3TeamAScore > 0 || bo3TeamBScore > 0);
+      bo3TeamAScore + bo3TeamBScore > match.team_a_score + match.team_b_score;
 
-    if (!shouldReplaceMaps && !shouldUpdateSeriesScore) {
+    const shouldPromoteToLive =
+      match.status === "scheduled" && matchedBo3.status === "live";
+
+    if (!shouldReplaceMaps && !shouldUpdateSeriesScore && !shouldPromoteToLive) {
       return match;
     }
 
     enrichedCount += 1;
     return {
       ...match,
+      status: shouldPromoteToLive ? "live" : match.status,
       team_a_score: shouldUpdateSeriesScore ? bo3TeamAScore : match.team_a_score,
       team_b_score: shouldUpdateSeriesScore ? bo3TeamBScore : match.team_b_score,
       map_scores: shouldReplaceMaps ? bo3Maps : match.map_scores,

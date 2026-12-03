@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import { MatchCard } from "@/components/MatchCard";
 import { useFollowedTeams } from "@/hooks/useFollowedTeams";
+import { useLiveMatchSync } from "@/hooks/useLiveMatchSync";
 import { useSpoilerFree } from "@/hooks/useSpoilerFree";
 import type { YouTubeHighlightVideo } from "@/lib/adapters/youtube-rss";
 import {
@@ -245,6 +246,23 @@ export function MatchCenterClient({
     getClientClockSnapshot,
     getServerClockSnapshot,
   );
+
+  // Auto-sync live scores & streams when any match is live or near/past kickoff time
+  const hasLiveOrDueMatch = useMemo(() => {
+    const refMs = nowMs ?? 0;
+    return matches.some((m) => {
+      if (m.status === "live") return true;
+      if (m.status !== "scheduled" || refMs === 0) return false;
+      const schedMs = Date.parse(m.scheduled_at);
+      if (!Number.isFinite(schedMs)) return false;
+      return (
+        schedMs <= refMs + 10 * 60 * 1_000 &&
+        schedMs >= refMs - 8 * 60 * 60 * 1_000
+      );
+    });
+  }, [matches, nowMs]);
+
+  useLiveMatchSync(hasLiveOrDueMatch);
 
   // Extract unique tournaments present in matches for dropdown filter
   const tournamentOptions = useMemo<TournamentFilterOption[]>(() => {

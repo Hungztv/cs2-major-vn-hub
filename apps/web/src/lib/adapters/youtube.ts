@@ -97,7 +97,11 @@ export async function scanYouTubeCasters(
   apiKey: string,
 ): Promise<ScannedStream[]> {
   const ytCasters = casters.filter(
-    (c) => c.platform === "youtube" && c.is_active,
+    (c) =>
+      c.platform === "youtube" &&
+      c.is_active &&
+      !c.slug.startsWith("yt-hl-") &&
+      !c.slug.startsWith("yt-custom-hl-"),
   );
   if (ytCasters.length === 0) {
     return [];
@@ -201,4 +205,75 @@ export async function scanYouTubeCasters(
   }
 
   return scannedStreams;
+}
+
+export interface YouTubeLiveVideoDetails {
+  videoId: string;
+  title: string | null;
+  liveBroadcastContent: "live" | "upcoming" | "none";
+  viewerCount: number;
+  isEmbeddable: boolean;
+  actualStartTime: string | null;
+  scheduledStartTime: string | null;
+}
+
+/**
+ * Fetches live broadcast status, concurrent viewer count, and embeddable flag
+ * for up to 50 YouTube video IDs in a single 1-unit `videos.list` request.
+ * Never throws: returns an empty Map on API/network error so RSS fallback still works.
+ */
+export async function fetchYouTubeVideoLiveDetails(
+  videoIds: readonly string[],
+  apiKey: string,
+): Promise<Map<string, YouTubeLiveVideoDetails>> {
+  const detailsById = new Map<string, YouTubeLiveVideoDetails>();
+  const uniqueIds = Array.from(new Set(videoIds.filter(Boolean)));
+  if (uniqueIds.length === 0 || !apiKey.trim()) {
+    return detailsById;
+  }
+
+  for (let i = 0; i < uniqueIds.length; i += 50) {
+    const batch = uniqueIds.slice(i, i + 50);
+    try {
+      const params = new URLSearchParams({
+        part: "snippet,liveStreamingDetails,status",
+        id: batch.join(","),
+        key: apiKey.trim(),
+      });
+
+      const response = await fetch(
+        `${YOUTUBE_API_BASE}/videos?${params.toString()}`,
+        { cache: "no-store" },
+      );
+
+      if (!response.ok) {
+        console.warn(
+          `[youtube] videos.list enrichment failed: HTTP ${response.status}`,
+        );
+        continue;
+      }
+
+      const data = (await response.json()) as VideosListResponse;
+      for (const video of data.items ?? []) {
+        const viewers = Number.parseInt(
+          video.liveStreamingDetails?.concurrentViewers ?? "0",
+          10,
+        );
+        detailsById.set(video.id, {
+          videoId: video.id,
+          title: video.snippet?.title?.trim() ?? null,
+          liveBroadcastContent: video.snippet?.liveBroadcastContent ?? "none",
+          viewerCount: Number.isFinite(viewers) && viewers > 0 ? viewers : 0,
+          isEmbeddable: video.status?.embeddable ?? true,
+          actualStartTime: video.liveStreamingDetails?.actualStartTime ?? null,
+          scheduledStartTime:
+            video.liveStreamingDetails?.scheduledStartTime ?? null,
+        });
+      }
+    } catch (err) {
+      console.warn("[youtube] videos.list enrichment error:", err);
+    }
+  }
+
+  return detailsById;
 }

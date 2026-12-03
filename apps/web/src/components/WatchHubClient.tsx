@@ -6,6 +6,8 @@ import {
   AlertTriangle,
   ArrowLeft,
   CalendarPlus,
+  ChevronDown,
+  ChevronUp,
   Clock,
   ExternalLink,
   Eye,
@@ -23,6 +25,7 @@ import {
 import { MatchFanVoteCard } from "@/components/MatchFanVoteCard";
 import { MatchLiveComments } from "@/components/MatchLiveComments";
 import { TeamLogo } from "@/components/TeamLogo";
+import { useLiveMatchSync } from "@/hooks/useLiveMatchSync";
 import { useSpoilerFree } from "@/hooks/useSpoilerFree";
 import type { YouTubeHighlightVideo } from "@/lib/adapters/youtube-rss";
 import { buildGoogleCalendarUrl } from "@/lib/calendar";
@@ -98,6 +101,12 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
 
   const isLive = match.status === "live";
   const isFinished = match.status === "finished";
+
+  // Keep live match scoreboard and YouTube/Twitch streams auto-updated
+  useLiveMatchSync(
+    isLive || match.status === "scheduled",
+    isLive ? null : match.scheduled_at,
+  );
 
   const highlightVideos = useMemo<YouTubeHighlightVideo[]>(() => {
     const rawList =
@@ -179,16 +188,71 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
     return `https://www.youtube.com/results?search_query=${encodeURIComponent(query).replace(/%20/g, "+")}`;
   }, [match.team_a, match.team_b, match.tournament.name]);
 
+  const [selectedPlatform, setSelectedPlatform] = useState<
+    "all" | "youtube" | "twitch" | "kick"
+  >("all");
+  const [showOtherLangStreams, setShowOtherLangStreams] = useState(false);
+
+  const platformCounts = useMemo(() => {
+    const counts = {
+      all: match.streams.length,
+      youtube: 0,
+      twitch: 0,
+      kick: 0,
+    };
+    for (const s of match.streams) {
+      if (s.platform === "youtube") counts.youtube += 1;
+      else if (s.platform === "twitch") counts.twitch += 1;
+      else if (s.platform === "kick") counts.kick += 1;
+    }
+    return counts;
+  }, [match.streams]);
+
+  const availablePlatformTabs = useMemo(() => {
+    const tabs: Array<{
+      key: "all" | "youtube" | "twitch" | "kick";
+      label: string;
+      count: number;
+    }> = [{ key: "all", label: "Tất cả", count: platformCounts.all }];
+    if (platformCounts.youtube > 0) {
+      tabs.push({ key: "youtube", label: "YouTube", count: platformCounts.youtube });
+    }
+    if (platformCounts.twitch > 0) {
+      tabs.push({ key: "twitch", label: "Twitch", count: platformCounts.twitch });
+    }
+    if (platformCounts.kick > 0) {
+      tabs.push({ key: "kick", label: "Kick", count: platformCounts.kick });
+    }
+    return tabs;
+  }, [platformCounts]);
+
+  const filteredStreams = useMemo(() => {
+    if (selectedPlatform === "all") return match.streams;
+    return match.streams.filter((s) => s.platform === selectedPlatform);
+  }, [match.streams, selectedPlatform]);
+
   const vnStreams = useMemo(
-    () => match.streams.filter((s) => s.caster.language === "vi"),
-    [match.streams],
+    () => filteredStreams.filter((s) => s.caster.language === "vi"),
+    [filteredStreams],
   );
   const officialStreams = useMemo(
     () =>
-      match.streams.filter(
-        (s) => s.caster.language !== "vi" || s.caster.is_official,
+      filteredStreams.filter(
+        (s) =>
+          s.caster.language !== "vi" &&
+          (s.caster.language === "en" || s.caster.is_official),
       ),
-    [match.streams],
+    [filteredStreams],
+  );
+  const otherLangStreams = useMemo(
+    () =>
+      filteredStreams.filter(
+        (s) =>
+          s.caster.language !== "vi" &&
+          s.caster.language !== "en" &&
+          !s.caster.is_official,
+      ),
+    [filteredStreams],
   );
 
   const activeStream = useMemo(
@@ -596,14 +660,47 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
           aria-label="Chọn luồng phát sóng"
           className="space-y-4 rounded-xl border border-border-subtle bg-bg-surface p-4"
         >
-          <div className="flex items-center justify-between border-b border-border-subtle pb-3">
-            <h2 className="flex items-center gap-2 text-sm font-bold text-text-primary">
-              <Radio className="h-4 w-4 text-status-live" aria-hidden="true" />
-              <span>Chuyển luồng 1 chạm</span>
-            </h2>
-            <span className="font-mono text-xs text-text-muted tabular-nums">
-              {match.streams.length + highlightVideos.length} luồng
-            </span>
+          <div className="space-y-2.5 border-b border-border-subtle pb-3">
+            <div className="flex items-center justify-between">
+              <h2 className="flex items-center gap-2 text-sm font-bold text-text-primary">
+                <Radio className="h-4 w-4 text-status-live" aria-hidden="true" />
+                <span>Chuyển luồng 1 chạm</span>
+              </h2>
+              <span className="font-mono text-xs text-text-muted tabular-nums">
+                {match.streams.length + highlightVideos.length} luồng
+              </span>
+            </div>
+
+            {availablePlatformTabs.length > 2 ? (
+              <div
+                role="tablist"
+                aria-label="Lọc luồng theo nền tảng"
+                className="flex flex-wrap items-center gap-1"
+              >
+                {availablePlatformTabs.map((tab) => {
+                  const active = selectedPlatform === tab.key;
+                  return (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setSelectedPlatform(tab.key)}
+                      className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2 text-[11px] font-bold transition-colors ${
+                        active
+                          ? "border-cs2-t bg-cs2-t/15 text-cs2-t"
+                          : "border-border-subtle bg-bg-primary/60 text-text-secondary hover:border-border-strong hover:text-text-primary"
+                      }`}
+                    >
+                      <span>{tab.label}</span>
+                      <span className="font-mono text-[10px] opacity-80 tabular-nums">
+                        {tab.count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
           </div>
 
           {/* Finished Match Priority: Highlight First (supports switching between Custom & Official) */}
@@ -707,11 +804,11 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
             )}
           </div>
 
-          {/* Group 2: Official Broadcast */}
+          {/* Group 2: Official Broadcast (EN) */}
           <div className="space-y-2 pt-1">
             <p className="flex items-center gap-1.5 text-xs font-semibold text-text-secondary">
               <Globe className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Luồng chính thức</span>
+              <span>Luồng chính thức (EN)</span>
             </p>
             {officialStreams.length > 0 ? (
               <div className="space-y-2">
@@ -731,10 +828,51 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
               </div>
             ) : (
               <p className="rounded-md border border-border-subtle bg-bg-primary/60 p-3 text-xs text-text-muted">
-                Chưa có luồng quốc tế chính thức.
+                {selectedPlatform === "all"
+                  ? "Chưa có luồng quốc tế chính thức."
+                  : `Không có luồng chính thức trên ${getPlatformDisplayName(selectedPlatform)}.`}
               </p>
             )}
           </div>
+
+          {/* Group 2b: Other Foreign Language Co-Streams (Collapsed by default to avoid clutter) */}
+          {otherLangStreams.length > 0 ? (
+            <div className="space-y-2 border-t border-border-subtle pt-3">
+              <button
+                type="button"
+                onClick={() => setShowOtherLangStreams((prev) => !prev)}
+                aria-expanded={showOtherLangStreams}
+                className="flex w-full cursor-pointer items-center justify-between rounded-lg border border-border-subtle bg-bg-primary/50 px-3 py-2 text-xs font-semibold text-text-secondary transition-colors hover:border-border-strong hover:text-text-primary"
+              >
+                <span>
+                  Kênh ngôn ngữ khác ({otherLangStreams.length})
+                </span>
+                {showOtherLangStreams ? (
+                  <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+              </button>
+
+              {showOtherLangStreams ? (
+                <div className="space-y-2">
+                  {otherLangStreams.map((stream) => (
+                    <StreamOptionButton
+                      key={stream.id}
+                      stream={stream}
+                      isSelected={
+                        !isViewingHighlight && activeStream?.id === stream.id
+                      }
+                      onSelect={() => {
+                        setPlayerMode("live");
+                        setSelectedStreamId(stream.id);
+                      }}
+                    />
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
 
           {/* Group 3: Matched Highlight Videos (for non-finished matches) */}
           {!isFinished && highlightVideos.length > 0 ? (
@@ -1106,7 +1244,15 @@ function StreamOptionButton({
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-text-muted">
-          <span className="font-mono font-medium text-text-secondary">
+          <span
+            className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+              stream.platform === "youtube"
+                ? "bg-red-500/15 text-red-400"
+                : stream.platform === "twitch"
+                  ? "bg-purple-500/15 text-purple-400"
+                  : "bg-emerald-500/15 text-emerald-400"
+            }`}
+          >
             {platformLabel}
           </span>
           {!stream.is_embeddable ? (
@@ -1115,7 +1261,7 @@ function StreamOptionButton({
             </span>
           ) : null}
           {stream.status === "live" ? (
-            <span className="text-status-live">● Live</span>
+            <span className="font-semibold text-status-live">● Live</span>
           ) : null}
         </div>
       </div>
