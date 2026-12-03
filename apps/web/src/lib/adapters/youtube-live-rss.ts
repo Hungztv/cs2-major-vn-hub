@@ -65,6 +65,30 @@ export const YOUTUBE_LIVE_RSS_CHANNELS: readonly YouTubeLiveRssChannel[] = [
     cs2Only: true,
   },
   {
+    channelId: "UCj1P7chdcRFZioj7XW2d7mA",
+    uploadsPlaylistId: "UUj1P7chdcRFZioj7XW2d7mA",
+    name: "23 Creative VN",
+    slug: "23-creative-vn",
+    handle: "@23CreativeVN",
+    channelUrl: "https://www.youtube.com/@23CreativeVN",
+    language: "vi",
+    isOfficial: false,
+    priority: 8,
+    cs2Only: false,
+  },
+  {
+    channelId: "UC34VvdW4P5GSxtiAUwt5LXg",
+    uploadsPlaylistId: "UU34VvdW4P5GSxtiAUwt5LXg",
+    name: "23 FPS TV",
+    slug: "23-fps-tv",
+    handle: "@23FPSTV",
+    channelUrl: "https://www.youtube.com/channel/UC34VvdW4P5GSxtiAUwt5LXg",
+    language: "vi",
+    isOfficial: false,
+    priority: 9,
+    cs2Only: true,
+  },
+  {
     channelId: "UCH3TuDb9oyj_SKf8kS9jJXg",
     uploadsPlaylistId: "UUH3TuDb9oyj_SKf8kS9jJXg",
     name: "500Bros CS2",
@@ -121,7 +145,7 @@ const NON_CS2_PATTERN =
   /\b(valorant|dota\s*2|dota2|pubg|league\s*of\s*legends|mlbb|mobile\s*legends|apex\s*legends|overwatch|rocket\s*league|fortnite|free\s*fire|wallachia|the\s*international)\b/i;
 
 const CS2_POSITIVE_PATTERN =
-  /\b(cs2|cs:go|csgo|counter[\s-]*strike|pgl\s*major|iem|blast|esl\s*pro\s*league|gotv|costream|co-stream)\b|#cs2|#pglmajor/i;
+  /\b(cs2|cs:go|csgo|counter[\s-]*strike|pgl[\s\w-]*major|23\s*fps\s*tv|iem|blast|esl\s*pro\s*league|gotv|costream|co-stream)\b|#cs2|#pglmajor/i;
 
 const HIGHLIGHT_ONLY_PATTERN =
   /\b(highlight|highlights|recap|best\s*moments?|best\s*clutches?|funny\s*moments?|top\s*\d+|fragmovie|in\s*3\s*min|tổng\s*hợp)\b/i;

@@ -25,6 +25,34 @@ INSERT INTO cs2_major.casters (
 VALUES
     -- 1. Vietnamese CS2 Casters / Co-streamers (ưu tiên hiển thị hàng đầu)
     (
+        '23 Creative VN',
+        '23-creative-vn',
+        'youtube',
+        'vi',
+        'UCj1P7chdcRFZioj7XW2d7mA',
+        '@23CreativeVN',
+        'https://www.youtube.com/@23CreativeVN',
+        'UUj1P7chdcRFZioj7XW2d7mA',
+        NULL,
+        FALSE,
+        TRUE,
+        8
+    ),
+    (
+        '23 FPS TV',
+        '23-fps-tv',
+        'youtube',
+        'vi',
+        'UC34VvdW4P5GSxtiAUwt5LXg',
+        '@23FPSTV',
+        'https://www.youtube.com/channel/UC34VvdW4P5GSxtiAUwt5LXg',
+        'UU34VvdW4P5GSxtiAUwt5LXg',
+        NULL,
+        FALSE,
+        TRUE,
+        9
+    ),
+    (
         '500Bros CS2',
         '500bros-cs2',
         'youtube',
