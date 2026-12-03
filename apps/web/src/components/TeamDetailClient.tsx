@@ -994,13 +994,11 @@ function PlayerRosterCard({ player, onSelect }: PlayerRosterCardProps) {
       ? player.six_month_avg_rating.toFixed(1)
       : null;
 
-  return (
-    <button
-      type="button"
-      onClick={onSelect}
-      data-player-slug={player.slug ?? ""}
-      className="group cs2-card-shadow flex cursor-pointer flex-col overflow-hidden rounded-xl border border-border-subtle bg-bg-surface text-left transition-all hover:-translate-y-0.5 hover:border-cs2-t/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cs2-t"
-    >
+  const cardClassName =
+    "group cs2-card-shadow flex cursor-pointer flex-col overflow-hidden rounded-xl border border-border-subtle bg-bg-surface text-left transition-all hover:-translate-y-0.5 hover:border-cs2-t/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cs2-t";
+
+  const cardInner = (
+    <>
       {/* Portrait Area */}
       <div className="relative aspect-[4/4] w-full border-b border-border-subtle/80">
         <PlayerAvatar
@@ -1064,11 +1062,34 @@ function PlayerRosterCard({ player, onSelect }: PlayerRosterCardProps) {
             {player.age ? `${player.age} tuổi` : (countryName ?? "Pro")}
           </span>
           <span className="inline-flex shrink-0 items-center gap-0.5 font-semibold text-cs2-ct transition-transform group-hover:translate-x-0.5">
-            <span>Chi tiết</span>
+            <span>Hồ sơ</span>
             <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
           </span>
         </div>
       </div>
+    </>
+  );
+
+  const cleanSlug = player.slug?.trim();
+  if (cleanSlug) {
+    return (
+      <Link
+        href={`/players/${encodeURIComponent(cleanSlug)}`}
+        data-player-slug={cleanSlug}
+        className={cardClassName}
+      >
+        {cardInner}
+      </Link>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      className={cardClassName}
+    >
+      {cardInner}
     </button>
   );
 }

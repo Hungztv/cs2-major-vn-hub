@@ -734,6 +734,56 @@ export interface Bo3PlayerProfile {
   joined_team_at: string | null;
 }
 
+export interface Bo3PlayerProSettings {
+  mouse: string | null;
+  dpi: number | null;
+  sensitivity: number | null;
+  edpi: number | null;
+  resolution: string | null;
+  aspect_ratio: string | null;
+  crosshair_code: string | null;
+}
+
+export interface Bo3PlayerSocialLinks {
+  twitter: string | null;
+  twitch: string | null;
+  facebook: string | null;
+  instagram: string | null;
+}
+
+export interface Bo3PlayerFullProfile {
+  bo3_id: number | null;
+  slug: string;
+  nickname: string;
+  first_name: string | null;
+  last_name: string | null;
+  birthday: string | null;
+  age: number | null;
+  role: string | null;
+  is_coach: boolean;
+  active: boolean;
+  image_url: string | null;
+  country_code: string | null;
+  country_name: string | null;
+  region_name: string | null;
+  six_month_avg_rating: number | null;
+  total_prize: number | null;
+  joined_team_at: string | null;
+  socials: Bo3PlayerSocialLinks;
+  team: {
+    bo3_id: number | null;
+    slug: string;
+    name: string;
+    acronym: string | null;
+    image_url: string | null;
+    rank: number | null;
+  } | null;
+  achievements: Bo3TeamAchievement[];
+  pro_settings: Bo3PlayerProSettings | null;
+  settings_presence: boolean;
+  gears_presence: boolean;
+}
+
 export interface Bo3TeamRankingEntry {
   bo3_id: number;
   slug: string;
@@ -1284,6 +1334,138 @@ export async function fetchBo3TeamPlayers(team: {
   } catch (err) {
     console.warn("[bo3] Failed fetching BO3 team players:", err);
     return [];
+  }
+}
+
+/**
+ * Fetches full CS2 player profile (rating, career earnings, join date, team, socials,
+ * achievements, and optional pro settings) from BO3.gg with 1-hour ISR caching.
+ * Returns null cleanly if player does not exist on BO3.gg or is non-CS2.
+ */
+export async function fetchBo3PlayerFullProfile(
+  slugOrNickname: string,
+): Promise<Bo3PlayerFullProfile | null> {
+  if (!isBo3EnrichmentEnabled()) {
+    return null;
+  }
+
+  const raw = slugOrNickname.trim();
+  if (!raw) return null;
+
+  try {
+    const candidates: string[] = [];
+    const addCandidate = (value: string) => {
+      const cleaned = value.trim().toLowerCase();
+      if (cleaned.length >= 2 && !candidates.includes(cleaned)) {
+        candidates.push(cleaned);
+      }
+    };
+
+    addCandidate(raw);
+    addCandidate(slugifyToken(raw));
+    addCandidate(normalizePlayerLookupKey(raw));
+
+    for (const candidate of candidates) {
+      const data = await fetchBo3JsonObject(
+        `/players/${encodeURIComponent(candidate)}`,
+        BO3_ISR_REVALIDATE_SECONDS,
+      );
+      if (!data) continue;
+
+      const base = parseBo3PlayerRecord(data);
+      if (!base) continue;
+
+      const countryRec = asRecord(data.country);
+      const regionRec = asRecord(countryRec?.region);
+      const teamRec = asRecord(data.team);
+      const teamSlug = asString(teamRec?.slug);
+      const teamName = asString(teamRec?.name);
+      const teamRank = asNumber(teamRec?.rank);
+
+      const rawFb = asString(data.facebook);
+      const fbUrl = rawFb
+        ? /^https?:\/\//i.test(rawFb)
+          ? rawFb
+          : `https://www.facebook.com/${encodeURIComponent(rawFb.replace(/^@+/, ""))}`
+        : null;
+
+      // Defensive parsing for optional pro_settings if ever included in payload
+      const settingsRec = asRecord(data.settings ?? data.player_settings);
+      let proSettings: Bo3PlayerProSettings | null = null;
+      if (settingsRec) {
+        const dpi = asNumber(settingsRec.dpi);
+        const sens = asNumber(settingsRec.sensitivity);
+        const edpi =
+          asNumber(settingsRec.edpi) ??
+          (dpi !== null && sens !== null ? Math.round(dpi * sens) : null);
+        const candidateSettings: Bo3PlayerProSettings = {
+          mouse: asString(settingsRec.mouse),
+          dpi: dpi !== null && dpi > 0 ? Math.round(dpi) : null,
+          sensitivity: sens !== null && sens > 0 ? sens : null,
+          edpi: edpi !== null && edpi > 0 ? Math.round(edpi) : null,
+          resolution: asString(settingsRec.resolution),
+          aspect_ratio: asString(settingsRec.aspect_ratio),
+          crosshair_code:
+            asString(settingsRec.crosshair_code) ??
+            asString(settingsRec.crosshair),
+        };
+        if (
+          candidateSettings.mouse ||
+          candidateSettings.dpi ||
+          candidateSettings.sensitivity ||
+          candidateSettings.resolution ||
+          candidateSettings.crosshair_code
+        ) {
+          proSettings = candidateSettings;
+        }
+      }
+
+      return {
+        bo3_id: base.bo3_id,
+        slug: base.slug,
+        nickname: base.nickname,
+        first_name: base.first_name,
+        last_name: base.last_name,
+        birthday: base.birthday,
+        age: deriveAgeFromBirthday(base.birthday),
+        role: base.role,
+        is_coach: base.is_coach,
+        active: base.active,
+        image_url: base.image_url,
+        country_code: base.country_code,
+        country_name: asString(countryRec?.name),
+        region_name: asString(regionRec?.name),
+        six_month_avg_rating: base.six_month_avg_rating,
+        total_prize: base.total_prize,
+        joined_team_at: base.joined_team_at,
+        socials: {
+          twitter: normalizeSocialUrl(asString(data.twitter), "twitter"),
+          twitch: normalizeSocialUrl(asString(data.twitch), "twitch"),
+          facebook: fbUrl,
+          instagram: normalizeSocialUrl(asString(data.instagram), "instagram"),
+        },
+        team:
+          teamSlug && teamName
+            ? {
+                bo3_id: asNumber(teamRec?.id),
+                slug: teamSlug,
+                name: teamName,
+                acronym: asString(teamRec?.acronym),
+                image_url: asString(teamRec?.image_url),
+                rank: teamRank !== null && teamRank > 0 ? Math.trunc(teamRank) : null,
+              }
+            : null,
+        achievements: parseBo3Achievements(data.achievements),
+        pro_settings: proSettings,
+        settings_presence: Boolean(data.settings_presence),
+        gears_presence: Boolean(data.gears_presence),
+      };
+    }
+
+    return null;
+  } catch (err) {
+    console.warn("[bo3] Failed fetching BO3 full player profile:", err);
+    return null;
   }
 }
 

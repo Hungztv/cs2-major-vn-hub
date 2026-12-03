@@ -1,11 +1,13 @@
 import { cache } from "react";
 import {
   enrichPlayersWithBo3Photos,
+  fetchBo3PlayerFullProfile,
   fetchBo3PlayerProfile,
   fetchBo3TeamDetailedProfile,
   fetchBo3TeamRankings,
   matchTeamToBo3Ranking,
   mergeRosterWithBo3Profile,
+  type Bo3PlayerFullProfile,
   type Bo3TeamAchievement,
   type Bo3TeamSocialLinks,
 } from "@/lib/adapters/bo3";
@@ -2048,6 +2050,97 @@ export const getTeamWithRoster = cache(
       map_pool: mapPool,
       pro_meta: proMeta,
       roster_source: rosterSource,
+    };
+  },
+);
+
+export interface PlayerFullProfileData {
+  player: Bo3PlayerFullProfile;
+  local_team: Team | null;
+  matches: MatchWithRelations[];
+}
+
+/**
+ * Fetches full player profile from BO3.gg (1h ISR) and matches their current team
+ * to our Supabase/PandaScore matches dataset for upcoming & recent matches.
+ */
+export const getPlayerFullProfile = cache(
+  async (slug: string): Promise<PlayerFullProfileData | null> => {
+    const cleanSlug = slug.trim().toLowerCase();
+    if (!cleanSlug || !/^[a-z0-9._-]{1,64}$/i.test(cleanSlug)) {
+      return null;
+    }
+
+    const [player, dataset] = await Promise.all([
+      fetchBo3PlayerFullProfile(cleanSlug),
+      getMatches(),
+    ]);
+
+    if (!player) {
+      return null;
+    }
+
+    // Resolve player's current team in our local dataset to link to /teams/[id] & pull matches
+    let localTeam: Team | null = null;
+    if (player.team) {
+      const normalize = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+      const targetTokens = new Set<string>([
+        normalize(player.team.name),
+        normalize(player.team.slug.replace(/-(cs-go|csgo|cs2|counter-strike)$/i, "")),
+      ]);
+      if (player.team.acronym) targetTokens.add(normalize(player.team.acronym));
+      const stripped = normalize(
+        player.team.name.replace(/\b(team|esports|gaming|clan|club)\b/gi, ""),
+      );
+      if (stripped.length >= 2) targetTokens.add(stripped);
+
+      const matchesLocalTeam = (t: Team | null): boolean => {
+        if (!t) return false;
+        const tTokens = [
+          normalize(t.name),
+          normalize(t.acronym),
+          normalize(t.slug.replace(/-(cs-go|csgo|cs2|counter-strike)$/i, "")),
+          normalize(t.name.replace(/\b(team|esports|gaming|clan|club)\b/gi, "")),
+        ].filter((v) => v.length >= 2);
+        return tTokens.some((tok) => targetTokens.has(tok));
+      };
+
+      for (const m of dataset.matches) {
+        if (matchesLocalTeam(m.team_a)) {
+          localTeam = m.team_a;
+          break;
+        }
+        if (matchesLocalTeam(m.team_b)) {
+          localTeam = m.team_b;
+          break;
+        }
+      }
+    }
+
+    const teamMatches = localTeam
+      ? dataset.matches
+          .filter(
+            (m) => m.team_a_id === localTeam.id || m.team_b_id === localTeam.id,
+          )
+          .sort((a, b) => {
+            const rank = (status: MatchWithRelations["status"]): number => {
+              if (status === "live") return 0;
+              if (status === "scheduled") return 1;
+              return 2;
+            };
+            const rDiff = rank(a.status) - rank(b.status);
+            if (rDiff !== 0) return rDiff;
+            if (a.status === "scheduled") {
+              return Date.parse(a.scheduled_at) - Date.parse(b.scheduled_at);
+            }
+            return Date.parse(b.scheduled_at) - Date.parse(a.scheduled_at);
+          })
+      : [];
+
+    return {
+      player,
+      local_team: localTeam,
+      matches: teamMatches,
     };
   },
 );
