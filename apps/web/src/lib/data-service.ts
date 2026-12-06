@@ -2,12 +2,14 @@ import { cache } from "react";
 import {
   enrichPlayersWithBo3Photos,
   fetchBo3PlayerFullProfile,
+  fetchBo3PlayerLeaderboard,
   fetchBo3PlayerProfile,
   fetchBo3TeamDetailedProfile,
   fetchBo3TeamRankings,
   matchTeamToBo3Ranking,
   mergeRosterWithBo3Profile,
   type Bo3PlayerFullProfile,
+  type Bo3PlayerLeaderboardEntry,
   type Bo3TeamAchievement,
   type Bo3TeamSocialLinks,
 } from "@/lib/adapters/bo3";
@@ -572,6 +574,7 @@ export const getMatchById = cache(
     return null;
   },
 );
+
 
 const VALID_SWISS_BUCKETS: ReadonlySet<string> = new Set<SwissRecordBucket>([
   "3-0",
@@ -2223,5 +2226,541 @@ export const getPlayerDetail = cache(
     }
 
     return null;
+  },
+);
+
+export interface MatchH2HTeamSummary {
+  world_rank: number | null;
+  rank_diff: number | null;
+  recent_form: Array<"W" | "L">;
+  wins: number;
+  losses: number;
+  win_rate: number;
+  matches_played: number;
+}
+
+export interface MatchH2HMeeting {
+  id: string;
+  slug: string;
+  scheduled_at: string;
+  tournament_name: string;
+  best_of: number;
+  team_a_score: number;
+  team_b_score: number;
+  winner_side: "team_a" | "team_b" | null;
+  map_scores: MapScore[];
+}
+
+export interface MatchH2HMapRow {
+  map_name: string;
+  is_active_duty: boolean;
+  team_a: {
+    played: number;
+    wins: number;
+    losses: number;
+    win_rate: number;
+    round_diff: number;
+  };
+  team_b: {
+    played: number;
+    wins: number;
+    losses: number;
+    win_rate: number;
+    round_diff: number;
+  };
+  edge: "team_a" | "team_b" | "even" | "no_data";
+}
+
+export interface MatchHeadToHeadData {
+  team_a_summary: MatchH2HTeamSummary;
+  team_b_summary: MatchH2HTeamSummary;
+  h2h: {
+    team_a_wins: number;
+    team_b_wins: number;
+    total_meetings: number;
+    recent_meetings: MatchH2HMeeting[];
+  };
+  map_comparison: MatchH2HMapRow[];
+  veto_insights: {
+    team_a_best_map: string | null;
+    team_b_best_map: string | null;
+    team_a_weak_map: string | null;
+    team_b_weak_map: string | null;
+  };
+}
+
+const CS2_ACTIVE_DUTY_MAPS: readonly string[] = [
+  "Ancient",
+  "Anubis",
+  "Dust2",
+  "Inferno",
+  "Mirage",
+  "Nuke",
+  "Train",
+];
+
+function pickBestMap(pool: TeamMapPoolEntry[]): string | null {
+  const activeSet = new Set(CS2_ACTIVE_DUTY_MAPS.map((m) => m.toLowerCase()));
+  const candidates = pool.filter(
+    (entry) => entry.played > 0 && activeSet.has(entry.map_name.toLowerCase()),
+  );
+  if (candidates.length === 0) return null;
+  const sorted = [...candidates].sort((a, b) => {
+    const aReliable = a.played >= 2 ? 1 : 0;
+    const bReliable = b.played >= 2 ? 1 : 0;
+    if (bReliable !== aReliable) return bReliable - aReliable;
+    if (b.win_rate !== a.win_rate) return b.win_rate - a.win_rate;
+    return b.played - a.played;
+  });
+  return sorted[0]?.map_name ?? null;
+}
+
+function pickWeakMap(pool: TeamMapPoolEntry[]): string | null {
+  const byKey = new Map(pool.map((e) => [e.map_name.toLowerCase(), e]));
+  const playedActive = CS2_ACTIVE_DUTY_MAPS.map((name) => ({
+    name,
+    entry: byKey.get(name.toLowerCase()) ?? null,
+  }));
+
+  const withData = playedActive
+    .filter((item) => item.entry !== null && item.entry.played > 0)
+    .sort((a, b) => {
+      const wrDiff = (a.entry?.win_rate ?? 0) - (b.entry?.win_rate ?? 0);
+      if (wrDiff !== 0) return wrDiff;
+      return (b.entry?.played ?? 0) - (a.entry?.played ?? 0);
+    });
+
+  if (withData.length > 0 && (withData[0]!.entry?.win_rate ?? 100) <= 50) {
+    return withData[0]!.name;
+  }
+
+  const unplayed = playedActive.find((item) => item.entry === null);
+  return unplayed?.name ?? withData[0]?.name ?? null;
+}
+
+/**
+ * Computes Map Pool Head-to-Head, recent form, World Rank snapshot, and historical meetings
+ * for a given match. Excludes `match.id` from finished stats so it never leaks the current match result.
+ */
+export const getMatchHeadToHead = cache(
+  async (match: MatchWithRelations): Promise<MatchHeadToHeadData | null> => {
+    if (!match.team_a || !match.team_b) {
+      return null;
+    }
+
+    const teamA = match.team_a;
+    const teamB = match.team_b;
+
+    const [dataset, bo3Rankings] = await Promise.all([
+      getMatches(),
+      fetchBo3TeamRankings(100),
+    ]);
+
+    const historicalMatches = dataset.matches.filter((m) => m.id !== match.id);
+    const teamAMatches = historicalMatches.filter(
+      (m) => m.team_a_id === teamA.id || m.team_b_id === teamA.id,
+    );
+    const teamBMatches = historicalMatches.filter(
+      (m) => m.team_a_id === teamB.id || m.team_b_id === teamB.id,
+    );
+
+    const teamAStats = computeTeamStats(teamA.id, teamAMatches);
+    const teamBStats = computeTeamStats(teamB.id, teamBMatches);
+    const teamAPool = computeTeamMapPool(teamA.id, teamAMatches);
+    const teamBPool = computeTeamMapPool(teamB.id, teamBMatches);
+
+    const teamABo3 = matchTeamToBo3Ranking(teamA, bo3Rankings);
+    const teamBBo3 = matchTeamToBo3Ranking(teamB, bo3Rankings);
+
+    // Direct head-to-head finished meetings (excluding current match)
+    const h2hFinished = historicalMatches
+      .filter(
+        (m) =>
+          m.status === "finished" &&
+          ((m.team_a_id === teamA.id && m.team_b_id === teamB.id) ||
+            (m.team_a_id === teamB.id && m.team_b_id === teamA.id)),
+      )
+      .sort((a, b) => Date.parse(b.scheduled_at) - Date.parse(a.scheduled_at));
+
+    let teamAWins = 0;
+    let teamBWins = 0;
+    const recentMeetings: MatchH2HMeeting[] = [];
+
+    for (const m of h2hFinished) {
+      const sameOrder = m.team_a_id === teamA.id;
+      const aScore = sameOrder ? m.team_a_score : m.team_b_score;
+      const bScore = sameOrder ? m.team_b_score : m.team_a_score;
+      let winnerSide: "team_a" | "team_b" | null = null;
+
+      if (m.winner_id === teamA.id || (!m.winner_id && aScore > bScore)) {
+        teamAWins += 1;
+        winnerSide = "team_a";
+      } else if (m.winner_id === teamB.id || (!m.winner_id && bScore > aScore)) {
+        teamBWins += 1;
+        winnerSide = "team_b";
+      }
+
+      if (recentMeetings.length < 5) {
+        recentMeetings.push({
+          id: m.id,
+          slug: m.slug,
+          scheduled_at: m.scheduled_at,
+          tournament_name: m.tournament.short_name || m.tournament.name,
+          best_of: m.best_of,
+          team_a_score: aScore,
+          team_b_score: bScore,
+          winner_side: winnerSide,
+          map_scores: sameOrder
+            ? m.map_scores
+            : m.map_scores.map((ms) => ({
+                ...ms,
+                team_a_rounds: ms.team_b_rounds,
+                team_b_rounds: ms.team_a_rounds,
+              })),
+        });
+      }
+    }
+
+    // Build unified map pool comparison (7 Active Duty + any extra played maps)
+    const poolAByKey = new Map(
+      teamAPool.map((entry) => [entry.map_name.toLowerCase(), entry]),
+    );
+    const poolBByKey = new Map(
+      teamBPool.map((entry) => [entry.map_name.toLowerCase(), entry]),
+    );
+
+    const activeDutyKeys = new Set(
+      CS2_ACTIVE_DUTY_MAPS.map((m) => m.toLowerCase()),
+    );
+    const orderedMapNames: string[] = [...CS2_ACTIVE_DUTY_MAPS];
+    for (const entry of [...teamAPool, ...teamBPool]) {
+      const key = entry.map_name.toLowerCase();
+      if (!activeDutyKeys.has(key) && !orderedMapNames.some((n) => n.toLowerCase() === key)) {
+        orderedMapNames.push(entry.map_name);
+      }
+    }
+
+    const emptyMapStat = {
+      played: 0,
+      wins: 0,
+      losses: 0,
+      win_rate: 0,
+      round_diff: 0,
+    };
+
+    const mapComparison: MatchH2HMapRow[] = orderedMapNames.map((mapName) => {
+      const key = mapName.toLowerCase();
+      const a = poolAByKey.get(key);
+      const b = poolBByKey.get(key);
+
+      const statA = a
+        ? {
+            played: a.played,
+            wins: a.wins,
+            losses: a.losses,
+            win_rate: a.win_rate,
+            round_diff: a.rounds_won - a.rounds_lost,
+          }
+        : emptyMapStat;
+      const statB = b
+        ? {
+            played: b.played,
+            wins: b.wins,
+            losses: b.losses,
+            win_rate: b.win_rate,
+            round_diff: b.rounds_won - b.rounds_lost,
+          }
+        : emptyMapStat;
+
+      let edge: MatchH2HMapRow["edge"] = "no_data";
+      if (statA.played > 0 || statB.played > 0) {
+        if (statA.played > 0 && statB.played === 0) {
+          edge = statA.win_rate >= 50 ? "team_a" : "even";
+        } else if (statB.played > 0 && statA.played === 0) {
+          edge = statB.win_rate >= 50 ? "team_b" : "even";
+        } else if (statA.win_rate - statB.win_rate >= 8) {
+          edge = "team_a";
+        } else if (statB.win_rate - statA.win_rate >= 8) {
+          edge = "team_b";
+        } else {
+          edge = "even";
+        }
+      }
+
+      return {
+        map_name: mapName,
+        is_active_duty: activeDutyKeys.has(key),
+        team_a: statA,
+        team_b: statB,
+        edge,
+      };
+    });
+
+    return {
+      team_a_summary: {
+        world_rank: teamABo3?.rank ?? null,
+        rank_diff: teamABo3?.rank_diff ?? null,
+        recent_form: teamAStats.recent_form,
+        wins: teamAStats.wins,
+        losses: teamAStats.losses,
+        win_rate: teamAStats.win_rate,
+        matches_played: teamAStats.matches_played,
+      },
+      team_b_summary: {
+        world_rank: teamBBo3?.rank ?? null,
+        rank_diff: teamBBo3?.rank_diff ?? null,
+        recent_form: teamBStats.recent_form,
+        wins: teamBStats.wins,
+        losses: teamBStats.losses,
+        win_rate: teamBStats.win_rate,
+        matches_played: teamBStats.matches_played,
+      },
+      h2h: {
+        team_a_wins: teamAWins,
+        team_b_wins: teamBWins,
+        total_meetings: h2hFinished.length,
+        recent_meetings: recentMeetings,
+      },
+      map_comparison: mapComparison,
+      veto_insights: {
+        team_a_best_map: pickBestMap(teamAPool),
+        team_b_best_map: pickBestMap(teamBPool),
+        team_a_weak_map: pickWeakMap(teamAPool),
+        team_b_weak_map: pickWeakMap(teamBPool),
+      },
+    };
+  },
+);
+
+export interface PlayerLeaderboardItem {
+  rank: number;
+  slug: string;
+  nickname: string;
+  first_name: string | null;
+  last_name: string | null;
+  age: number | null;
+  role: string | null;
+  image_url: string | null;
+  country_code: string | null;
+  region_label: string;
+  six_month_avg_rating: number | null;
+  total_prize: number | null;
+  team_name: string | null;
+  team_acronym: string | null;
+  team_logo_url: string | null;
+  team_rank: number | null;
+  local_team_id: string | null;
+  in_active_tournament: boolean;
+}
+
+export interface PlayersLeaderboardDataset {
+  players: PlayerLeaderboardItem[];
+  regions: string[];
+  roles: string[];
+  source: "bo3" | "fallback";
+}
+
+function normalizePlayerRoleCategory(role: string | null | undefined): string {
+  if (!role) return "Rifler";
+  const lower = role.trim().toLowerCase();
+  if (lower === "awp" || lower === "awper" || lower === "sniper") return "AWPer";
+  if (lower === "igl" || lower === "in-game leader" || lower === "captain") {
+    return "IGL";
+  }
+  if (lower === "entry" || lower === "entry fragger") return "Entry";
+  if (lower === "lurker") return "Lurker";
+  if (lower === "support") return "Support";
+  return "Rifler";
+}
+
+const FALLBACK_MOCK_RATINGS: Readonly<
+  Record<string, { rating: number; prize: number }>
+> = {
+  donk: { rating: 6.92, prize: 685000 },
+  ZywOo: { rating: 6.84, prize: 1420000 },
+  m0NESY: { rating: 6.68, prize: 710000 },
+  sh1ro: { rating: 6.52, prize: 920000 },
+  ropz: { rating: 6.45, prize: 1580000 },
+  jL: { rating: 6.38, prize: 540000 },
+  b1t: { rating: 6.36, prize: 1320000 },
+  NiKo: { rating: 6.44, prize: 1490000 },
+  w0nderful: { rating: 6.31, prize: 420000 },
+  frozen: { rating: 6.34, prize: 690000 },
+  broky: { rating: 6.29, prize: 1210000 },
+  Spinx: { rating: 6.26, prize: 640000 },
+  flameZ: { rating: 6.24, prize: 510000 },
+  iM: { rating: 6.22, prize: 490000 },
+  malbsMd: { rating: 6.33, prize: 260000 },
+  Senzu: { rating: 6.28, prize: 195000 },
+  "910": { rating: 6.21, prize: 180000 },
+  mzinho: { rating: 6.18, prize: 175000 },
+  Techno4K: { rating: 6.12, prize: 190000 },
+  bLitz: { rating: 6.08, prize: 210000 },
+};
+
+/**
+ * Fetches the CS2 Player Leaderboard (Top 100 by 6-month rating from BO3.gg, 1h ISR)
+ * enriched with local tournament team links, with a clean fallback roster dataset.
+ */
+export const getPlayersLeaderboard = cache(
+  async (): Promise<PlayersLeaderboardDataset> => {
+    const [bo3Players, dataset] = await Promise.all([
+      fetchBo3PlayerLeaderboard(100),
+      getMatches(),
+    ]);
+
+    // Index all local teams appearing in current matches for cross-linking
+    const localTeams: Team[] = [];
+    const seenTeamIds = new Set<string>();
+    for (const m of dataset.matches) {
+      if (m.team_a && !seenTeamIds.has(m.team_a.id)) {
+        seenTeamIds.add(m.team_a.id);
+        localTeams.push(m.team_a);
+      }
+      if (m.team_b && !seenTeamIds.has(m.team_b.id)) {
+        seenTeamIds.add(m.team_b.id);
+        localTeams.push(m.team_b);
+      }
+    }
+
+    const normalize = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+    const localTeamIndex = localTeams.map((team) => {
+      const tokens = new Set<string>([
+        normalize(team.name),
+        normalize(team.acronym),
+        normalize(team.slug.replace(/-(cs-go|csgo|cs2|counter-strike)$/i, "")),
+        normalize(
+          team.name.replace(/\b(team|esports|gaming|clan|club)\b/gi, ""),
+        ),
+      ]);
+      tokens.delete("");
+      return { team, tokens };
+    });
+
+    const matchLocalTeam = (
+      teamInfo: Bo3PlayerLeaderboardEntry["team"],
+    ): Team | null => {
+      if (!teamInfo) return null;
+      const targetTokens = [
+        normalize(teamInfo.name),
+        normalize(teamInfo.slug.replace(/-(cs-go|csgo|cs2|counter-strike)$/i, "")),
+        teamInfo.acronym ? normalize(teamInfo.acronym) : "",
+        normalize(
+          teamInfo.name.replace(/\b(team|esports|gaming|clan|club)\b/gi, ""),
+        ),
+      ].filter((t) => t.length >= 2);
+
+      for (const entry of localTeamIndex) {
+        if (targetTokens.some((tok) => entry.tokens.has(tok))) {
+          return entry.team;
+        }
+      }
+      return null;
+    };
+
+    const items: PlayerLeaderboardItem[] = [];
+    let source: PlayersLeaderboardDataset["source"] = "bo3";
+
+    if (bo3Players.length > 0) {
+      bo3Players.forEach((p, idx) => {
+        const localTeam = matchLocalTeam(p.team);
+        const regionLabel = resolveTeamRegionLabel(
+          null,
+          p.region_name,
+          p.country_code,
+        );
+        items.push({
+          rank: idx + 1,
+          slug: p.slug,
+          nickname: p.nickname,
+          first_name: p.first_name,
+          last_name: p.last_name,
+          age: p.age,
+          role: normalizePlayerRoleCategory(p.role),
+          image_url: p.image_url,
+          country_code: p.country_code,
+          region_label: regionLabel,
+          six_month_avg_rating: p.six_month_avg_rating,
+          total_prize: p.total_prize,
+          team_name: localTeam?.name ?? p.team?.name ?? null,
+          team_acronym: localTeam?.acronym ?? p.team?.acronym ?? null,
+          team_logo_url: localTeam?.logo_url ?? p.team?.image_url ?? null,
+          team_rank: p.team?.rank ?? null,
+          local_team_id: localTeam?.id ?? null,
+          in_active_tournament: localTeam !== null,
+        });
+      });
+    } else {
+      source = "fallback";
+      const fallbackRaw: Omit<PlayerLeaderboardItem, "rank">[] = [];
+      for (const [acronym, roster] of Object.entries(MOCK_ROSTERS_BY_ACRONYM)) {
+        const matchedLocal =
+          localTeams.find(
+            (t) =>
+              t.acronym.toUpperCase() === acronym ||
+              (acronym === "TS" && t.acronym.toUpperCase() === "SPIRIT") ||
+              (acronym === "MGLZ" && t.acronym.toUpperCase() === "MONGOLZ"),
+          ) ??
+          MOCK_SWISS_STANDINGS.find(
+            (s) => s.team.acronym.toUpperCase() === acronym,
+          )?.team ??
+          null;
+
+        for (const p of roster) {
+          const mockMetric = FALLBACK_MOCK_RATINGS[p.name];
+          fallbackRaw.push({
+            slug: p.name.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+            nickname: p.name,
+            first_name: p.first_name,
+            last_name: p.last_name,
+            age: p.age,
+            role: normalizePlayerRoleCategory(p.role),
+            image_url: p.image_url,
+            country_code: p.nationality,
+            region_label: resolveTeamRegionLabel(
+              matchedLocal?.region,
+              null,
+              p.nationality,
+            ),
+            six_month_avg_rating: mockMetric?.rating ?? 6.05,
+            total_prize: mockMetric?.prize ?? 320000,
+            team_name: matchedLocal?.name ?? acronym,
+            team_acronym: matchedLocal?.acronym ?? acronym,
+            team_logo_url: matchedLocal?.logo_url ?? null,
+            team_rank: null,
+            local_team_id: matchedLocal?.id ?? null,
+            in_active_tournament: matchedLocal !== null,
+          });
+        }
+      }
+
+      fallbackRaw.sort(
+        (a, b) => (b.six_month_avg_rating ?? 0) - (a.six_month_avg_rating ?? 0),
+      );
+      fallbackRaw.forEach((item, idx) => {
+        items.push({ ...item, rank: idx + 1 });
+      });
+    }
+
+    const regionSet = new Set<string>();
+    const roleSet = new Set<string>();
+    for (const item of items) {
+      regionSet.add(item.region_label);
+      if (item.role) roleSet.add(item.role);
+    }
+
+    const regions = Array.from(regionSet).sort((a, b) => {
+      if (a === "Quốc tế") return 1;
+      if (b === "Quốc tế") return -1;
+      return a.localeCompare(b, "vi");
+    });
+    const roles = Array.from(roleSet).sort((a, b) => a.localeCompare(b));
+
+    return {
+      players: items,
+      regions,
+      roles,
+      source,
+    };
   },
 );

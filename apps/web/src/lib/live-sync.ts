@@ -161,13 +161,33 @@ export async function syncYouTubeRssLiveStreams(
         });
       }
     } else if (match) {
-      // Zero-API-key RSS fallback
+      // Zero-API-key RSS fallback (matched directly to a specific match)
       matchedEntries.push({
         video,
         match,
         confidence: matched.confidence,
         resolvedStatus: match.status === "live" ? "live" : "upcoming",
       });
+    } else if (video.channel.language === "vi") {
+      // Zero-API-key RSS fallback for Vietnamese tournament-wide co-streams
+      // (e.g. "COSTREAM PGL MAJOR" without team names in title) updated within the last 6h
+      const freshestMs = Math.max(
+        Date.parse(video.publishedAt) || 0,
+        Date.parse(video.updatedAt) || 0,
+      );
+      const hasLiveOrImminentMatch = matches.some((m) => m.status === "live");
+      if (
+        hasLiveOrImminentMatch &&
+        freshestMs > 0 &&
+        nowMs - freshestMs <= 6 * 60 * 60 * 1_000
+      ) {
+        matchedEntries.push({
+          video,
+          match: null,
+          confidence: 0.7,
+          resolvedStatus: "live",
+        });
+      }
     }
   }
 
@@ -645,6 +665,19 @@ async function executeLiveSync(force: boolean): Promise<LiveSyncResult> {
       );
     } catch (ytErr) {
       console.warn("[live-sync] YouTube RSS live sync skipped:", ytErr);
+    }
+
+    // 6b. Mark stale 'live' streams on finished matches as 'ended'
+    const finishedMatchUuids = matchRows
+      .filter((m) => m.status === "finished")
+      .map((m) => matchUuidByPsId.get(m.pandascore_id))
+      .filter((id): id is string => Boolean(id));
+    if (finishedMatchUuids.length > 0) {
+      await supabase
+        .from("match_streams")
+        .update({ status: "ended", last_checked_at: nowIso })
+        .in("match_id", finishedMatchUuids)
+        .eq("status", "live");
     }
 
     // 7. Invalidate Redis & Next.js ISR cache

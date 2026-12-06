@@ -11,6 +11,7 @@ import {
   Shield,
   Sun,
   Trophy,
+  Users,
 } from "lucide-react";
 import { CoffeeSupportButton } from "@/components/CoffeeSupportButton";
 import { useSpoilerFree } from "@/hooks/useSpoilerFree";
@@ -18,8 +19,9 @@ import { useTheme } from "@/hooks/useTheme";
 
 const NAV_ITEMS = [
   { href: "/", label: "Lịch đấu", icon: CalendarDays },
-  { href: "/standings", label: "Bảng Swiss & Playoffs", icon: Trophy },
+  { href: "/standings", label: "Swiss & Playoffs", icon: Trophy },
   { href: "/teams", label: "Đội tuyển", icon: Shield },
+  { href: "/players", label: "Tuyển thủ", icon: Users },
 ] as const;
 
 interface NavbarProps {
@@ -35,6 +37,7 @@ export function Navbar({ primaryLiveMatchId }: NavbarProps) {
   const isWatchRoute = pathname.startsWith("/matches/");
   const isStandingsRoute = pathname.startsWith("/standings");
   const isTeamsRoute = pathname.startsWith("/teams");
+  const isPlayersRoute = pathname.startsWith("/players");
 
   return (
     <>
@@ -89,7 +92,9 @@ export function Navbar({ primaryLiveMatchId }: NavbarProps) {
                     ? isMatchesRoute
                     : item.href === "/standings"
                       ? isStandingsRoute
-                      : isTeamsRoute;
+                      : item.href === "/teams"
+                        ? isTeamsRoute
+                        : isPlayersRoute;
                 const Icon = item.icon;
                 return (
                   <Link
@@ -181,12 +186,12 @@ export function Navbar({ primaryLiveMatchId }: NavbarProps) {
         </div>
       </header>
 
-      {/* Mobile Bottom Navigation Bar (one-handed 360px+ ergonomics, 4 balanced tabs) */}
+      {/* Mobile Bottom Navigation Bar (one-handed 360px+ ergonomics, 5 balanced tabs) */}
       <nav
         aria-label="Điều hướng di động"
         className="fixed inset-x-0 bottom-0 z-40 border-t border-border-subtle bg-bg-primary/95 backdrop-blur-md sm:hidden"
       >
-        <div className="grid grid-cols-4">
+        <div className="grid grid-cols-5">
           <Link
             href="/"
             className={`flex min-h-[56px] flex-col items-center justify-center gap-1 px-0.5 text-[10px] font-semibold leading-tight whitespace-nowrap ${
@@ -219,7 +224,7 @@ export function Navbar({ primaryLiveMatchId }: NavbarProps) {
             }`}
           >
             <Trophy className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
-            <span className="truncate">Swiss &amp; PO</span>
+            <span className="truncate">Swiss/PO</span>
           </Link>
 
           <Link
@@ -229,7 +234,17 @@ export function Navbar({ primaryLiveMatchId }: NavbarProps) {
             }`}
           >
             <Shield className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
-            <span className="truncate">Đội tuyển</span>
+            <span className="truncate">Đội</span>
+          </Link>
+
+          <Link
+            href="/players"
+            className={`flex min-h-[56px] flex-col items-center justify-center gap-1 px-0.5 text-[10px] font-semibold leading-tight whitespace-nowrap ${
+              isPlayersRoute ? "text-cs2-t" : "text-text-secondary"
+            }`}
+          >
+            <Users className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
+            <span className="truncate">Tuyển thủ</span>
           </Link>
         </div>
       </nav>

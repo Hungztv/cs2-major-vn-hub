@@ -797,6 +797,30 @@ export interface Bo3TeamRankingEntry {
   image_url: string | null;
 }
 
+export interface Bo3PlayerLeaderboardEntry {
+  bo3_id: number | null;
+  slug: string;
+  nickname: string;
+  first_name: string | null;
+  last_name: string | null;
+  age: number | null;
+  role: string | null;
+  is_coach: boolean;
+  image_url: string | null;
+  country_code: string | null;
+  region_name: string | null;
+  six_month_avg_rating: number | null;
+  total_prize: number | null;
+  team: {
+    bo3_id: number | null;
+    slug: string;
+    name: string;
+    acronym: string | null;
+    image_url: string | null;
+    rank: number | null;
+  } | null;
+}
+
 export interface Bo3TeamAchievement {
   id: string;
   date: string | null;
@@ -1758,5 +1782,80 @@ export async function enrichPlayersWithBo3Photos(
   } catch (err) {
     console.warn("[bo3] Failed enriching player photos:", err);
     return players;
+  }
+}
+
+/**
+ * Fetches top CS2 players ranked by 6-month average rating from BO3.gg (1h ISR cached).
+ * Never throws — returns [] on timeout, rate-limit, or network failure.
+ */
+export async function fetchBo3PlayerLeaderboard(
+  limit = 100,
+): Promise<Bo3PlayerLeaderboardEntry[]> {
+  if (!isBo3EnrichmentEnabled()) {
+    return [];
+  }
+
+  try {
+    const safeLimit = Math.max(10, Math.min(100, Math.trunc(limit)));
+    const data = await fetchBo3JsonObject(
+      `/players?page[offset]=0&page[limit]=${safeLimit}&sort=-six_month_avg_rating&filter[players.discipline_id][eq]=1&with=team,country`,
+      BO3_ISR_REVALIDATE_SECONDS,
+    );
+    if (!data) return [];
+
+    const rawList = asArray(data.results);
+    const entries: Bo3PlayerLeaderboardEntry[] = [];
+    const seenSlugs = new Set<string>();
+
+    for (const item of rawList) {
+      const rec = asRecord(item);
+      if (!rec) continue;
+      const base = parseBo3PlayerRecord(rec);
+      if (!base || base.is_coach || seenSlugs.has(base.slug)) continue;
+      seenSlugs.add(base.slug);
+
+      const countryRec = asRecord(rec.country);
+      const regionRec = asRecord(countryRec?.region);
+      const teamRec = asRecord(rec.team);
+      const teamSlug = asString(teamRec?.slug);
+      const teamName = asString(teamRec?.name);
+      const teamRank = asNumber(teamRec?.rank);
+
+      entries.push({
+        bo3_id: base.bo3_id,
+        slug: base.slug,
+        nickname: base.nickname,
+        first_name: base.first_name,
+        last_name: base.last_name,
+        age: deriveAgeFromBirthday(base.birthday),
+        role: base.role,
+        is_coach: base.is_coach,
+        image_url: base.image_url,
+        country_code: base.country_code,
+        region_name: asString(regionRec?.name),
+        six_month_avg_rating: base.six_month_avg_rating,
+        total_prize: base.total_prize,
+        team:
+          teamSlug && teamName
+            ? {
+                bo3_id: asNumber(teamRec?.id),
+                slug: teamSlug,
+                name: teamName,
+                acronym: asString(teamRec?.acronym),
+                image_url: asString(teamRec?.image_url),
+                rank:
+                  teamRank !== null && teamRank > 0
+                    ? Math.trunc(teamRank)
+                    : null,
+              }
+            : null,
+      });
+    }
+
+    return entries;
+  } catch (err) {
+    console.warn("[bo3] Failed fetching BO3 player leaderboard:", err);
+    return [];
   }
 }

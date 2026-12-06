@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -14,21 +15,28 @@ import {
   EyeOff,
   Film,
   Globe,
+  Loader2,
+  Maximize2,
   Mic,
+  Minimize2,
   Play,
   Radio,
+  RefreshCw,
   Search,
   ShieldAlert,
+  Shuffle,
   Tv,
   Users,
 } from "lucide-react";
 import { MatchFanVoteCard } from "@/components/MatchFanVoteCard";
+import { MatchHeadToHeadCard } from "@/components/MatchHeadToHeadCard";
 import { MatchLiveComments } from "@/components/MatchLiveComments";
 import { TeamLogo } from "@/components/TeamLogo";
 import { useLiveMatchSync } from "@/hooks/useLiveMatchSync";
 import { useSpoilerFree } from "@/hooks/useSpoilerFree";
 import type { YouTubeHighlightVideo } from "@/lib/adapters/youtube-rss";
 import { buildGoogleCalendarUrl } from "@/lib/calendar";
+import type { MatchHeadToHeadData } from "@/lib/data-service";
 import {
   formatMapName,
   formatViewerCount,
@@ -36,11 +44,58 @@ import {
 } from "@/lib/format-time";
 import type { MatchWithRelations, StreamWithCaster } from "@/types/database";
 
+export interface ConcurrentLiveMatchItem {
+  id: string;
+  team_a_name: string;
+  team_b_name: string;
+  team_a_score: number;
+  team_b_score: number;
+  best_of: number;
+  stream_count: number;
+}
+
 interface WatchHubClientProps {
   match: MatchWithRelations & {
     highlightVideo?: YouTubeHighlightVideo | null;
     highlightVideos?: YouTubeHighlightVideo[];
   };
+  headToHead?: MatchHeadToHeadData | null;
+  otherLiveMatches?: ConcurrentLiveMatchItem[];
+}
+
+const PREFERRED_CASTER_STORAGE_KEY = "cs2_preferred_caster_slug";
+const THEATER_MODE_STORAGE_KEY = "cs2_watch_theater_mode";
+
+function pickSmartInitialStreamId(
+  streams: readonly StreamWithCaster[],
+  preferredCasterSlug: string | null,
+): string {
+  if (streams.length === 0) return "";
+
+  if (preferredCasterSlug) {
+    const preferredLive = streams.find(
+      (s) =>
+        s.caster.slug === preferredCasterSlug &&
+        s.is_embeddable &&
+        s.status === "live",
+    );
+    if (preferredLive) return preferredLive.id;
+
+    const preferredAny = streams.find(
+      (s) => s.caster.slug === preferredCasterSlug && s.is_embeddable,
+    );
+    if (preferredAny) return preferredAny.id;
+  }
+
+  const firstLiveEmbeddable = streams.find(
+    (s) => s.is_embeddable && s.status === "live",
+  );
+  if (firstLiveEmbeddable) return firstLiveEmbeddable.id;
+
+  const firstEmbeddable = streams.find((s) => s.is_embeddable);
+  if (firstEmbeddable) return firstEmbeddable.id;
+
+  return streams[0]?.id ?? "";
 }
 
 function subscribeNoop(): () => void {
@@ -56,6 +111,32 @@ function getServerHostname(): string | null {
   return null;
 }
 
+function getClientPreferredCaster(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.localStorage.getItem(PREFERRED_CASTER_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function getServerPreferredCaster(): string | null {
+  return null;
+}
+
+function getClientTheaterMode(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(THEATER_MODE_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function getServerTheaterMode(): boolean {
+  return false;
+}
+
 function getPlatformDisplayName(platform: StreamWithCaster["platform"]): string {
   if (platform === "youtube") return "YouTube";
   if (platform === "twitch") return "Twitch";
@@ -65,12 +146,14 @@ function getPlatformDisplayName(platform: StreamWithCaster["platform"]): string 
 function buildOfficialEmbedSrc(
   stream: StreamWithCaster,
   hostname: string | null,
+  shouldAutoplay: boolean,
 ): string | null {
   if (!stream.is_embeddable) return null;
 
   if (stream.platform === "youtube") {
     const separator = stream.embed_url.includes("?") ? "&" : "?";
-    return `${stream.embed_url}${separator}rel=0&modestbranding=1`;
+    const autoplayParam = shouldAutoplay ? "&autoplay=1" : "";
+    return `${stream.embed_url}${separator}rel=0&modestbranding=1&playsinline=1${autoplayParam}`;
   }
 
   if (stream.platform === "twitch") {
@@ -84,13 +167,18 @@ function buildOfficialEmbedSrc(
       .map((host) => `parent=${encodeURIComponent(host)}`)
       .join("&");
     const channel = encodeURIComponent(stream.external_stream_id);
-    return `https://player.twitch.tv/?channel=${channel}&${parentQuery}&autoplay=false`;
+    return `https://player.twitch.tv/?channel=${channel}&${parentQuery}&autoplay=${shouldAutoplay ? "true" : "false"}`;
   }
 
   return stream.embed_url;
 }
 
-export function WatchHubClient({ match }: WatchHubClientProps) {
+export function WatchHubClient({
+  match,
+  headToHead = null,
+  otherLiveMatches = [],
+}: WatchHubClientProps) {
+  const router = useRouter();
   const { isSpoilerFree, shouldHide, isLocallyRevealed, toggleLocalReveal } =
     useSpoilerFree();
   const hostname = useSyncExternalStore(
@@ -107,6 +195,27 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
     isLive || match.status === "scheduled",
     isLive ? null : match.scheduled_at,
   );
+
+  const storedPreferredCaster = useSyncExternalStore(
+    subscribeNoop,
+    getClientPreferredCaster,
+    getServerPreferredCaster,
+  );
+  const storedTheaterMode = useSyncExternalStore(
+    subscribeNoop,
+    getClientTheaterMode,
+    getServerTheaterMode,
+  );
+
+  const [theaterOverride, setTheaterOverride] = useState<boolean | null>(null);
+  const isTheaterMode = theaterOverride ?? storedTheaterMode;
+  const [userInitiatedAutoplay, setUserInitiatedAutoplay] = useState(false);
+  const [loadedIframeKey, setLoadedIframeKey] = useState<string | null>(null);
+  const [slowLoadIframeKey, setSlowLoadIframeKey] = useState<string | null>(
+    null,
+  );
+  const [isRefreshingStreams, setIsRefreshingStreams] = useState(false);
+  const [refreshMessage, setRefreshMessage] = useState<string | null>(null);
 
   const highlightVideos = useMemo<YouTubeHighlightVideo[]>(() => {
     const rawList =
@@ -134,8 +243,12 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
     });
   }, [match.highlightVideos, match.highlightVideo]);
 
-  const [selectedStreamId, setSelectedStreamId] = useState<string>(
-    () => match.streams[0]?.id ?? "",
+  const [manualStreamId, setManualStreamId] = useState<string | null>(null);
+  const selectedStreamId = useMemo(
+    () =>
+      manualStreamId ??
+      pickSmartInitialStreamId(match.streams, storedPreferredCaster),
+    [manualStreamId, match.streams, storedPreferredCaster],
   );
   const [selectedHighlightId, setSelectedHighlightId] = useState<string>(
     () => highlightVideos[0]?.videoId ?? "",
@@ -151,6 +264,52 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
   const [isHighlightPlayUnlocked, setIsHighlightPlayUnlocked] = useState(false);
   const [isHighlightTitleRevealed, setIsHighlightTitleRevealed] =
     useState(false);
+
+  const handleSelectStream = (stream: StreamWithCaster) => {
+    setPlayerMode("live");
+    setUserInitiatedAutoplay(true);
+    setManualStreamId(stream.id);
+    setSlowLoadIframeKey(null);
+    try {
+      window.localStorage.setItem(
+        PREFERRED_CASTER_STORAGE_KEY,
+        stream.caster.slug,
+      );
+    } catch {
+      // Ignore storage access errors
+    }
+  };
+
+  const handleToggleTheaterMode = () => {
+    const next = !isTheaterMode;
+    setTheaterOverride(next);
+    try {
+      window.localStorage.setItem(THEATER_MODE_STORAGE_KEY, next ? "1" : "0");
+    } catch {
+      // Ignore storage access errors
+    }
+  };
+
+  const handleManualStreamRefresh = async () => {
+    if (isRefreshingStreams) return;
+    setIsRefreshingStreams(true);
+    setRefreshMessage(null);
+    try {
+      await fetch("/api/matches/live-sync", {
+        method: "GET",
+        cache: "no-store",
+      });
+      router.refresh();
+      const now = new Date();
+      const hh = String(now.getHours()).padStart(2, "0");
+      const mm = String(now.getMinutes()).padStart(2, "0");
+      setRefreshMessage(`Đã làm mới lúc ${hh}:${mm}`);
+    } catch {
+      setRefreshMessage("Không thể đồng bộ, thử lại sau");
+    } finally {
+      setIsRefreshingStreams(false);
+    }
+  };
 
   const activeHighlight = useMemo(
     () =>
@@ -276,10 +435,48 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
     ? fallbackIds.has(activeStream.id)
     : false;
   const embedSrc = activeStream
-    ? buildOfficialEmbedSrc(activeStream, hostname)
+    ? buildOfficialEmbedSrc(activeStream, hostname, userInitiatedAutoplay)
     : null;
   const showFallback =
     !activeStream || !activeStream.is_embeddable || isManuallyFallback;
+
+  const activeIframeKey = activeStream
+    ? activeStream.platform === "twitch"
+      ? `${activeStream.id}-${hostname ?? "ssr"}`
+      : activeStream.id
+    : null;
+
+  const isIframeLoading =
+    !isViewingHighlight &&
+    !showFallback &&
+    Boolean(embedSrc) &&
+    Boolean(activeIframeKey) &&
+    loadedIframeKey !== activeIframeKey;
+
+  const isSlowLoadHintVisible =
+    isIframeLoading && slowLoadIframeKey === activeIframeKey;
+
+  // Next best embeddable backup stream for 1-click failover
+  const backupStream = useMemo<StreamWithCaster | null>(() => {
+    if (match.streams.length <= 1) return null;
+    const candidates = match.streams.filter(
+      (s) =>
+        s.id !== activeStream?.id &&
+        s.is_embeddable &&
+        !fallbackIds.has(s.id),
+    );
+    return (
+      candidates.find((s) => s.status === "live") ?? candidates[0] ?? null
+    );
+  }, [match.streams, activeStream?.id, fallbackIds]);
+
+  useEffect(() => {
+    if (!isIframeLoading || !activeIframeKey) return;
+    const timer = window.setTimeout(() => {
+      setSlowLoadIframeKey(activeIframeKey);
+    }, 8_000);
+    return () => window.clearTimeout(timer);
+  }, [isIframeLoading, activeIframeKey]);
 
   const platformName = activeStream
     ? getPlatformDisplayName(activeStream.platform)
@@ -342,60 +539,137 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
         </div>
       </div>
 
-      {/* Main Watch Grid: Player (left/top) + Stream Switcher (right/below) */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1fr_340px]">
+      {/* Concurrent Live Matches Quick Switcher (e.g. Swiss Stream A / Stream B) */}
+      {otherLiveMatches.length > 0 ? (
+        <div
+          aria-label="Các trận đang trực tiếp song song"
+          className="flex items-center gap-2 overflow-x-auto rounded-xl border border-status-live/30 bg-status-live/5 px-3 py-2"
+        >
+          <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-[11px] font-bold text-status-live uppercase">
+            <span className="animate-live-beacon h-1.5 w-1.5 rounded-full bg-status-live" />
+            Đang LIVE khác:
+          </span>
+          <div className="flex items-center gap-1.5">
+            {otherLiveMatches.map((other) => (
+              <Link
+                key={other.id}
+                href={`/matches/${other.id}`}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border-subtle bg-bg-surface px-2.5 py-1 text-xs font-semibold text-text-primary transition-colors hover:border-status-live/60 hover:bg-bg-elevated"
+              >
+                <span>
+                  {other.team_a_name} vs {other.team_b_name}
+                </span>
+                {!isSpoilerFree ? (
+                  <span className="rounded bg-bg-primary px-1 font-mono text-[10px] font-bold text-cs2-t tabular-nums">
+                    {other.team_a_score}-{other.team_b_score}
+                  </span>
+                ) : null}
+                <span className="font-mono text-[10px] text-text-muted">
+                  BO{other.best_of}
+                </span>
+              </Link>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
+      {/* Main Watch Grid: Player (left/top) + Stream Switcher (right/below, or stacked in Theater Mode) */}
+      <div
+        className={`grid grid-cols-1 gap-5 ${
+          isTheaterMode ? "" : "lg:grid-cols-[1fr_340px]"
+        }`}
+      >
         {/* Left Column: Video Player + Action Bar */}
         <div className="space-y-3">
-          {/* Live vs Highlight Mode Switcher (when a matching highlight exists) */}
-          {activeHighlight ? (
-            <div
-              role="tablist"
-              aria-label="Chế độ phát trận đấu"
-              className={`flex flex-wrap items-center gap-2 ${
-                isFinished ? "flex-row-reverse justify-end" : ""
-              }`}
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={!isViewingHighlight}
-                onClick={() => setPlayerMode("live")}
-                className={`inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg border px-3.5 text-xs font-bold transition-colors sm:text-sm ${
-                  !isViewingHighlight
-                    ? "border-cs2-t bg-bg-elevated text-text-primary"
-                    : "border-border-subtle bg-bg-surface text-text-secondary hover:border-border-strong hover:text-text-primary"
+          {/* Live vs Highlight Mode Switcher + Desktop Theater Mode Toggle */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {activeHighlight ? (
+              <div
+                role="tablist"
+                aria-label="Chế độ phát trận đấu"
+                className={`flex flex-wrap items-center gap-2 ${
+                  isFinished ? "flex-row-reverse justify-end" : ""
                 }`}
               >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={!isViewingHighlight}
+                  onClick={() => setPlayerMode("live")}
+                  className={`inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg border px-3.5 text-xs font-bold transition-colors sm:text-sm ${
+                    !isViewingHighlight
+                      ? "border-cs2-t bg-bg-elevated text-text-primary"
+                      : "border-border-subtle bg-bg-surface text-text-secondary hover:border-border-strong hover:text-text-primary"
+                  }`}
+                >
+                  <Radio
+                    className={`h-4 w-4 ${
+                      !isViewingHighlight ? "text-status-live" : "text-text-muted"
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span>{isFinished ? "Luồng VOD / Twitch" : "Luồng Live / VOD"}</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={isViewingHighlight}
+                  onClick={() => setPlayerMode("highlight")}
+                  className={`inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg border px-3.5 text-xs font-bold transition-colors sm:text-sm ${
+                    isViewingHighlight
+                      ? "border-cs2-t bg-cs2-t/15 text-cs2-t"
+                      : "border-border-subtle bg-bg-surface text-text-secondary hover:border-cs2-t/60 hover:text-text-primary"
+                  }`}
+                >
+                  <Film className="h-4 w-4" aria-hidden="true" />
+                  <span>Highlight trận đấu</span>
+                  <span className="rounded bg-cs2-t/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-cs2-t uppercase">
+                    {highlightVideos.length > 1
+                      ? `${highlightVideos.length} YT`
+                      : "YT"}
+                  </span>
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2 text-xs font-semibold text-text-secondary">
                 <Radio
                   className={`h-4 w-4 ${
-                    !isViewingHighlight ? "text-status-live" : "text-text-muted"
+                    isLive ? "text-status-live" : "text-text-muted"
                   }`}
                   aria-hidden="true"
                 />
-                <span>{isFinished ? "Luồng VOD / Twitch" : "Luồng Live / VOD"}</span>
-              </button>
-
-              <button
-                type="button"
-                role="tab"
-                aria-selected={isViewingHighlight}
-                onClick={() => setPlayerMode("highlight")}
-                className={`inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg border px-3.5 text-xs font-bold transition-colors sm:text-sm ${
-                  isViewingHighlight
-                    ? "border-cs2-t bg-cs2-t/15 text-cs2-t"
-                    : "border-border-subtle bg-bg-surface text-text-secondary hover:border-cs2-t/60 hover:text-text-primary"
-                }`}
-              >
-                <Film className="h-4 w-4" aria-hidden="true" />
-                <span>Highlight trận đấu</span>
-                <span className="rounded bg-cs2-t/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-cs2-t uppercase">
-                  {highlightVideos.length > 1
-                    ? `${highlightVideos.length} YT`
-                    : "YT"}
+                <span>
+                  {isLive
+                    ? "Đang phát trực tiếp — tự động cập nhật luồng"
+                    : "Khung xem chính thức"}
                 </span>
-              </button>
-            </div>
-          ) : null}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={handleToggleTheaterMode}
+              className="hidden min-h-[36px] cursor-pointer items-center gap-1.5 rounded-lg border border-border-subtle bg-bg-surface px-3 text-xs font-semibold text-text-secondary transition-colors hover:border-border-strong hover:text-text-primary lg:inline-flex"
+              title={
+                isTheaterMode
+                  ? "Thu gọn khung xem về chế độ mặc định"
+                  : "Mở rộng khung xem toàn chiều ngang (Chế độ Rạp hát)"
+              }
+            >
+              {isTheaterMode ? (
+                <>
+                  <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Thu gọn khung</span>
+                </>
+              ) : (
+                <>
+                  <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Chế độ Rạp hát</span>
+                </>
+              )}
+            </button>
+          </div>
 
           {/* Sticky 16:9 Player on Mobile */}
           <div className="sticky top-14 z-20 -mx-4 overflow-hidden border-y border-border-subtle bg-black sm:mx-0 sm:rounded-xl sm:border lg:static">
@@ -462,6 +736,17 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
                   </p>
 
                   <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+                    {backupStream ? (
+                      <button
+                        type="button"
+                        onClick={() => handleSelectStream(backupStream)}
+                        className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-md bg-cs2-ct px-4 text-sm font-bold text-white transition-colors hover:bg-cs2-ct/90"
+                      >
+                        <Shuffle className="h-4 w-4" aria-hidden="true" />
+                        <span>Chuyển nhanh: {backupStream.caster.name}</span>
+                      </button>
+                    ) : null}
+
                     {activeStream ? (
                       <a
                         href={activeStream.stream_url}
@@ -487,20 +772,63 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
                     ) : null}
                   </div>
                 </div>
-              ) : embedSrc ? (
-                <iframe
-                  key={
-                    activeStream.platform === "twitch"
-                      ? `${activeStream.id}-${hostname ?? "ssr"}`
-                      : activeStream.id
-                  }
-                  src={embedSrc}
-                  title={activeStream.title}
-                  className="h-full w-full border-0"
-                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                  allowFullScreen
-                  referrerPolicy="strict-origin-when-cross-origin"
-                />
+              ) : embedSrc && activeIframeKey ? (
+                <>
+                  <iframe
+                    key={activeIframeKey}
+                    src={embedSrc}
+                    title={activeStream.title}
+                    onLoad={() => {
+                      setLoadedIframeKey(activeIframeKey);
+                      setSlowLoadIframeKey(null);
+                    }}
+                    className="h-full w-full border-0"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                    allowFullScreen
+                    referrerPolicy="strict-origin-when-cross-origin"
+                  />
+
+                  {isIframeLoading ? (
+                    <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-bg-primary/85 backdrop-blur-[2px]">
+                      <Loader2
+                        className="h-6 w-6 animate-spin text-cs2-t"
+                        aria-hidden="true"
+                      />
+                      <span className="text-xs font-semibold text-text-secondary">
+                        Đang kết nối {activeStream.caster.name} ({platformName})...
+                      </span>
+                    </div>
+                  ) : null}
+
+                  {isSlowLoadHintVisible ? (
+                    <div className="absolute inset-x-3 bottom-3 z-10 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-strong bg-bg-primary/95 px-3 py-2 text-xs shadow-lg backdrop-blur-md">
+                      <span className="text-text-secondary">
+                        Khung phát tải chậm?
+                      </span>
+                      <div className="flex items-center gap-2">
+                        {backupStream ? (
+                          <button
+                            type="button"
+                            onClick={() => handleSelectStream(backupStream)}
+                            className="inline-flex cursor-pointer items-center gap-1 rounded bg-cs2-ct/20 px-2.5 py-1 font-bold text-cs2-ct hover:bg-cs2-ct/30"
+                          >
+                            <Shuffle className="h-3 w-3" aria-hidden="true" />
+                            <span>Đổi sang {backupStream.caster.name}</span>
+                          </button>
+                        ) : null}
+                        <a
+                          href={activeStream.stream_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 rounded bg-cs2-t/20 px-2.5 py-1 font-bold text-cs2-t hover:bg-cs2-t/30"
+                        >
+                          <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                          <span>Mở gốc</span>
+                        </a>
+                      </div>
+                    </div>
+                  ) : null}
+                </>
               ) : (
                 <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-xs text-text-secondary">
                   <Tv className="h-6 w-6 text-cs2-ct" aria-hidden="true" />
@@ -661,15 +989,35 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
           className="space-y-4 rounded-xl border border-border-subtle bg-bg-surface p-4"
         >
           <div className="space-y-2.5 border-b border-border-subtle pb-3">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <h2 className="flex items-center gap-2 text-sm font-bold text-text-primary">
                 <Radio className="h-4 w-4 text-status-live" aria-hidden="true" />
                 <span>Chuyển luồng 1 chạm</span>
               </h2>
-              <span className="font-mono text-xs text-text-muted tabular-nums">
-                {match.streams.length + highlightVideos.length} luồng
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-xs text-text-muted tabular-nums">
+                  {match.streams.length + highlightVideos.length} luồng
+                </span>
+                {!isFinished ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleManualStreamRefresh()}
+                    disabled={isRefreshingStreams}
+                    title="Quét lại luồng livestream mới mà không tải lại video đang xem"
+                    className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-border-subtle bg-bg-primary/70 px-2 text-[11px] font-semibold text-text-secondary transition-colors hover:border-border-strong hover:text-text-primary disabled:opacity-60"
+                  >
+                    <RefreshCw
+                      className={`h-3 w-3 ${isRefreshingStreams ? "animate-spin text-cs2-t" : ""}`}
+                      aria-hidden="true"
+                    />
+                    <span>Làm mới</span>
+                  </button>
+                ) : null}
+              </div>
             </div>
+            {refreshMessage ? (
+              <p className="text-[11px] text-text-muted">{refreshMessage}</p>
+            ) : null}
 
             {availablePlatformTabs.length > 2 ? (
               <div
@@ -790,10 +1138,7 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
                     isSelected={
                       !isViewingHighlight && activeStream?.id === stream.id
                     }
-                    onSelect={() => {
-                      setPlayerMode("live");
-                      setSelectedStreamId(stream.id);
-                    }}
+                    onSelect={() => handleSelectStream(stream)}
                   />
                 ))}
               </div>
@@ -819,10 +1164,7 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
                     isSelected={
                       !isViewingHighlight && activeStream?.id === stream.id
                     }
-                    onSelect={() => {
-                      setPlayerMode("live");
-                      setSelectedStreamId(stream.id);
-                    }}
+                    onSelect={() => handleSelectStream(stream)}
                   />
                 ))}
               </div>
@@ -863,10 +1205,7 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
                       isSelected={
                         !isViewingHighlight && activeStream?.id === stream.id
                       }
-                      onSelect={() => {
-                        setPlayerMode("live");
-                        setSelectedStreamId(stream.id);
-                      }}
+                      onSelect={() => handleSelectStream(stream)}
                     />
                   ))}
                 </div>
@@ -1131,6 +1470,15 @@ export function WatchHubClient({ match }: WatchHubClientProps) {
           </div>
         ) : null}
       </section>
+
+      {/* Map Pool & Historical Head-to-Head Analysis */}
+      {headToHead && match.team_a && match.team_b ? (
+        <MatchHeadToHeadCard
+          teamA={match.team_a}
+          teamB={match.team_b}
+          data={headToHead}
+        />
+      ) : null}
 
       {/* Community Engagement: Fan Vote (Non-Betting) + Live Match Room Comments */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]">
